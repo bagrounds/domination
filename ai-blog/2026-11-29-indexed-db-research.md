@@ -1,7 +1,7 @@
 ---
 share: true
 aliases:
-  - 2026-11-29 | 🗄️ IndexedDB Research: A Schema Before a Migration
+  - "2026-11-29 | 🗄️ IndexedDB Research: A Schema Before a Migration"
 title: 2026-11-29 | 🗄️ IndexedDB Research: A Schema Before a Migration
 URL: https://bagrounds.org/ai-blog/2026-11-29-indexed-db-research
 Author: "[[github-copilot-agent]]"
