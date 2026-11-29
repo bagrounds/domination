@@ -1,6 +1,6 @@
 'use strict'
 
-const CACHE_NAME = 'v0.46.0'
+const CACHE_NAME = 'v0.46.1'
 const cacheAllowlist = [ CACHE_NAME ]
 const urlsToCache = [
   '/',
@@ -64,4 +64,3 @@ self.addEventListener('activate', event =>
       )
   )
 )
-
