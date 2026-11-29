@@ -64,3 +64,4 @@ self.addEventListener('activate', event =>
       )
   )
 )
+
