@@ -18,7 +18,7 @@ import Domination.Capability.Storage (loadFrom, saveIn)
 import Domination.Data.Room (Room(..))
 import Domination.Data.RoomRecord (Decision(..), RoomRecord, databaseName, eraseDecision, generationOf)
 import Domination.Data.RoomScope (LegacyEntry, legacyRecords, roomScope)
-import Domination.Data.StorageError (BrowserFailure, LoadError(..), SaveError(..))
+import Domination.Data.StorageError (BrowserFailure, Fallback(..), LoadError(..), SaveError(..))
 import Domination.Data.StorageKey (RoomKey(..), StorageKey(..), printKey)
 import Effect (Effect)
 import Effect.Aff (Aff, Fiber, Milliseconds(..), attempt, delay, error, forkAff, joinFiber, killFiber, message)
@@ -107,8 +107,21 @@ removeUnchanged shelf { key, value } = do
   when unchanged $ Ref.write (filter ((_ /= key) <<< _.name) entries) shelf
   pure unchanged
 
+-- | A browser that can't remember whether its rooms moved to the database.
 legacyOn :: Shelf -> Legacy
-legacyOn shelf = { snapshot: legacyRecords <$> Ref.read shelf, remove: removeUnchanged shelf }
+legacyOn shelf =
+  { snapshot: legacyRecords <$> Ref.read shelf
+  , remove: removeUnchanged shelf
+  , moved: pure false
+  , markMoved: pure unit
+  }
+
+-- | A browser that remembers, in `moved`, that its rooms are in the database.
+legacyRemembering :: Ref Boolean -> Shelf -> Legacy
+legacyRemembering moved shelf = (legacyOn shelf) { moved = Ref.read moved, markMoved = Ref.write true moved }
+
+unreachable :: Aff (Either BrowserFailure Connection)
+unreachable = pure $ Left { name: "TimeoutError", message: "IndexedDB did not open" }
 
 -- | An old tab that writes `values` to an entry, one each time the entry is
 -- | about to leave localStorage.
@@ -612,10 +625,62 @@ unavailable_tests =
         left <- liftEffect $ Ref.read shelf
         pure $ all_success
           [ assertEquals (RoomStore.databaseFault store)
-              (Just "NotSupportedError: IndexedDB is not available in this browser")
+              (Just { detail: "NotSupportedError: IndexedDB is not available in this browser", fallback: ToLocalStorage })
           , isNothing kept <?> "saved to a database that isn't there"
           , isNothing held <?> "loaded from a database that isn't there"
           , assertEquals left [ entry (game roomA) "their game" ]
+          ]
+    }
+  , { name: "opening the database is remembered outside it; failing to open it isn't"
+    , test: do
+        moved <- liftEffect $ Ref.new false
+        shelf <- shelve []
+        _ <- RoomStore.open unreachable (legacyRemembering moved shelf) $ roomScope roomA
+        before <- liftEffect $ Ref.read moved
+        _ <- openRoom (legacyRemembering moved shelf) roomA
+        after <- liftEffect $ Ref.read moved
+        pure $ assertEquals [ before, after ] [ false, true ]
+    }
+  , { name: "once rooms are in the database, a page that can't open it keeps its room in memory only, and the next page finds the database's room untouched"
+    , test: do
+        moved <- liftEffect $ Ref.new false
+        shelf <- shelve []
+        first <- openRoom (legacyRemembering moved shelf) roomA
+        _ <- save first (InRoom roomA Chat) "a long history"
+        _ <- stored
+        cutOff <- RoomStore.open unreachable (legacyRemembering moved shelf) $ roomScope roomA
+        missing <- load cutOff $ InRoom roomA Chat
+        saved <- save cutOff (InRoom roomA Chat) "one message"
+        held <- load cutOff $ InRoom roomA Chat
+        left <- liftEffect $ Ref.read shelf
+        later <- openRoom (legacyRemembering moved shelf) roomA
+        found <- load later $ InRoom roomA Chat
+        reached <- generation roomA
+        pure $ all_success
+          [ assertEquals (RoomStore.databaseFault cutOff)
+              (Just { detail: "TimeoutError: IndexedDB did not open", fallback: ToMemory })
+          , assertEquals missing (Left $ Absent { key: "room/abc/chat" })
+          , assertEquals saved (Right unit)
+          , assertEquals held (Right "one message")
+          , assertEquals left []
+          , assertEquals found (Right "a long history")
+          , assertEquals reached 0
+          ]
+    }
+  , { name: "the page's shared connection is opened again after it was given up, and asked for again after a reopening failed"
+    , test: do
+        first <- RoomDatabase.connect
+        liftEffect $ traverse_ RoomDatabase.discard first
+        liftEffect withoutIndexedDb
+        failed <- RoomDatabase.connect
+        liftEffect freshBrowser
+        again <- RoomDatabase.connect
+        listed <- either (pure <<< Left) RoomDatabase.list again
+        liftEffect $ traverse_ RoomDatabase.discard again
+        pure $ all_success
+          [ isRight first <?> "didn't open at first"
+          , assertEquals (either _.name (const "opened") failed) "NotSupportedError"
+          , assertEquals listed (Right [])
           ]
     }
   , { name: "a database left by a later version of Domination isn't opened or changed"
@@ -623,7 +688,7 @@ unavailable_tests =
         fromEffectFnAff $ upgradeBeyondImpl databaseName
         store <- visit roomA
         pure $ maybe (Failed "opened it") (\fault -> contains (Pattern "VersionError") fault <?> fault)
-          $ RoomStore.databaseFault store
+          $ _.detail <$> RoomStore.databaseFault store
     }
   , { name: "a database by the same name that something else made is left alone, with its room state still in localStorage"
     , test: do
@@ -634,7 +699,7 @@ unavailable_tests =
         schema <- attempt $ fromEffectFnAff $ schemaImpl databaseName
         pure $ all_success
           [ maybe (Failed "opened it") (\fault -> contains (Pattern "NotFoundError") fault <?> fault)
-              $ RoomStore.databaseFault store
+              $ _.detail <$> RoomStore.databaseFault store
           , assertEquals left [ entry (game roomA) "their game" ]
           , isLeft schema <?> "added stores to a database that isn't Domination's"
           ]

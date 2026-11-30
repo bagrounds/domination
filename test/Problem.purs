@@ -13,7 +13,7 @@ import Data.Set as Set
 import Data.String as String
 import Domination.Data.Notices (Notices, dismiss, noNotices, notice, showing, summary)
 import Domination.Data.Problem (Problem(..), ProblemKind(..), allProblemKinds, consequence, headline, loadProblem, maxMessageLength, message, problemKind, saveProblem)
-import Domination.Data.StorageError (LoadError(..), SaveError(..), quotaErrorNames, saveError)
+import Domination.Data.StorageError (Fallback(..), LoadError(..), SaveError(..), quotaErrorNames, saveError)
 import Domination.Data.Undo (FailedSaves, UndoOutcome(..), historySlot, historySlots, recordSaveAttempt, undoOutcome)
 import Effect (Effect)
 import Test.QuickCheck (Result(..), assertEquals, (<?>))
@@ -209,7 +209,8 @@ everyProblem :: Array Problem
 everyProblem =
   [ StorageFull { detail: "" }
   , StorageUnavailable { detail: "" }
-  , GameDatabaseUnavailable { detail: "" }
+  , GameDatabaseUnavailable { detail: "", fallback: ToLocalStorage }
+  , GameDatabaseUnavailable { detail: "", fallback: ToMemory }
   , SavedGameUnreadable { detail: "" }
   , UndoHistoryLost { step: 3 }
   , BotStuck { bot: "Big Money Bot (Player 2)", detail: "" }
@@ -227,7 +228,8 @@ problemGen = do
   bot <- textGen 10
   elements $ NEA.cons' (StorageFull { detail })
     [ StorageUnavailable { detail }
-    , GameDatabaseUnavailable { detail }
+    , GameDatabaseUnavailable { detail, fallback: ToLocalStorage }
+    , GameDatabaseUnavailable { detail, fallback: ToMemory }
     , SavedGameUnreadable { detail }
     , UndoHistoryLost { step }
     , BotStuck { bot, detail }

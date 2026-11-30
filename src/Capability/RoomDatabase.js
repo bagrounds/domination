@@ -49,18 +49,24 @@ const supersede = connection => () => {
 }
 
 const connectionOf = database => {
-  const connection = { database, superseded: false, discarded: false, listeners: [] }
+  const connection = { database, superseded: false, listeners: [] }
   database.onversionchange = supersede(connection)
   return connection
 }
 
+const page = { opening: null, connection: null, reopening: false }
+
 // Gives up a connection that stopped working, so the page opens another.
 export const discard = connection => () => {
-  connection.discarded = true
   connection.database.onversionchange = null
   try {
     connection.database.close()
   } catch (_) {}
+  if (page.connection === connection) {
+    page.opening = null
+    page.connection = null
+    page.reopening = true
+  }
 }
 
 // An origin can be shared: something else may have made a database by this
@@ -108,22 +114,24 @@ export const openImpl = databaseName => timeoutMs => left => right => (onError, 
   return noCanceler
 }
 
-const page = { opening: null, connection: null }
-
 const remember = connection => {
   page.connection = connection
   return connection
 }
 
-// One connection per page: every caller shares the first open, and its
-// failure, until the page reloads or the connection is discarded.
+// A page that never opened the database keeps that failure until it
+// reloads; one that lost a working connection asks again each time.
+const forgetWhenReopening = failure => {
+  if (page.reopening) page.opening = null
+  return failure
+}
+
+// One connection per page: every caller shares the first open, until the
+// page reloads or the connection is discarded.
 export const connectImpl = databaseName => timeoutMs => left => right => (onError, onSuccess) => {
-  if (page.connection !== null && page.connection.discarded) {
-    page.opening = null
-    page.connection = null
-  }
-  page.opening = page.opening || new Promise(resolve =>
-    openImpl(databaseName)(timeoutMs)(left)(connection => right(remember(connection)))(onError, resolve))
+  page.opening = page.opening || new Promise(resolve => openImpl(databaseName)(timeoutMs)(
+    failure => left(forgetWhenReopening(failure)))(
+    connection => right(remember(connection)))(onError, resolve))
   page.opening.then(onSuccess)
   return noCanceler
 }

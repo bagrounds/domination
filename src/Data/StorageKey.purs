@@ -52,6 +52,7 @@ data DeviceKey
   | SyncJournal
   | LegacyRelaySeed
   | ClearGeneration
+  | RoomsInDatabase
 
 data StorageKey = InRoom Room RoomKey | OnDevice DeviceKey
 
@@ -80,7 +81,7 @@ allDeviceKeys :: Array DeviceKey
 allDeviceKeys =
   [ PlayerId, Username, Kingdom, PlayerIndex, PlayerCount, BotStrategies, BotDelay
   , ServerUrl, MailboxUrl, RenameProposals, ConsoleLog, SyncJournal, LegacyRelaySeed
-  , ClearGeneration
+  , ClearGeneration, RoomsInDatabase
   ]
 
 undoPrefix :: String
@@ -113,6 +114,7 @@ deviceKeyName = case _ of
   SyncJournal -> syncJournalKey
   LegacyRelaySeed -> "seed"
   ClearGeneration -> generationKey
+  RoomsInDatabase -> "rooms_in_database"
 
 printKey :: StorageKey -> String
 printKey = case _ of
@@ -163,6 +165,7 @@ isPreference = case _ of
   SyncJournal -> false
   LegacyRelaySeed -> false
   ClearGeneration -> false
+  RoomsInDatabase -> false
   _ -> true
 
 describe :: StorageKey -> KeyDescription
@@ -250,4 +253,8 @@ describeDeviceKey = case _ of
   ClearGeneration ->
     { label: "Clear counter"
     , consequence: "Kept, so deleted data stays deleted in every open tab."
+    }
+  RoomsInDatabase ->
+    { label: "Rooms are in the game database"
+    , consequence: "It is set again the next time the game database opens. Until then, a page that can't open the database saves its room in local storage."
     }

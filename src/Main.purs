@@ -58,7 +58,7 @@ import Domination.Data.Game (Game)
 import Domination.Data.LogicalClock (Verdict(..), judge, savedBeforeVersions, senderVersion, tick, versionSender)
 import Domination.Data.Notices (dismiss, notice, showing, summary)
 import Domination.Data.Problem (Problem(..), headline, consequence, loadProblem, message, saveProblem)
-import Domination.Data.StorageError (LoadError, SaveError, printLoadError)
+import Domination.Data.StorageError (DatabaseFault, Fallback(..), LoadError, SaveError, printLoadError)
 import Domination.Data.StorageInventory (Locator(..), WebStorage(..), discoveredEntries, item, removalPlan, storageSummary)
 import Domination.Data.StorageKey (DeviceKey(..), RoomKey(..), StorageKey(..), undoStep)
 import Domination.Data.Undo (UndoOutcome(..), recordSaveAttempt, undoOutcome)
@@ -371,7 +371,7 @@ handleAction audioContext = case _ of
       >>> (_inviteBaseUrl .~ inviteBaseUrl)
     fault <- databaseFault
     H.modify_ _ { databaseFault = fault }
-    traverse_ (\detail -> reportProblem $ GameDatabaseUnavailable { detail }) fault
+    traverse_ (reportProblem <<< GameDatabaseUnavailable) fault
 
     eKingdom <- load (OnDevice Kingdom)
     kingdom <- case eKingdom of
@@ -1199,7 +1199,7 @@ showProblem = H.gets (showing <<< _.notices) >>= traverse_ \{ problem } -> do
 
 -- | The bug report's lines about storage: localStorage's sizes by category
 -- | only, and whether room state is in the game database.
-storageFacts :: forall r. { room :: Room, databaseFault :: Maybe String | r } -> Effect (Array DebugLog.Fact)
+storageFacts :: forall r. { room :: Room, databaseFault :: Maybe DatabaseFault | r } -> Effect (Array DebugLog.Fact)
 storageFacts { room, databaseFault: fault } = do
   scope <- StorageInspector.serviceWorkerScope
   entries <- StorageInspector.localStorageEntries
@@ -1208,7 +1208,9 @@ storageFacts { room, databaseFault: fault } = do
     , { label: "Game database", value: maybe "in use" unavailable fault }
     ]
   where
-    unavailable reason = "unavailable (" <> reason <> "); rooms are kept in local storage"
+    unavailable { detail, fallback } = "unavailable (" <> detail <> "); " <> case fallback of
+      ToLocalStorage -> "rooms are kept in local storage"
+      ToMemory -> "this page's room is not saved"
 
 -- | How much of a stored value Show displays; Copy copies all of it.
 shownValueLength :: Int

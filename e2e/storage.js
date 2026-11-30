@@ -199,10 +199,16 @@ const undo = async page => {
   await sleep(300)
 }
 
-const say = async (page, text) => {
+// A save reaches the database a few milliseconds after the page shows it;
+// `saved: false` is for a page that saves nowhere.
+const say = async (page, text, { saved = true } = {}) => {
   await page.fill('.chat-input', text)
   await page.click('.send-chat')
   await until('the chat message to show', async () => (await page.textContent('.chat-history')).includes(text))
+  if (saved) {
+    await until('the chat message to be saved', async () =>
+      (record(await storage(page), `${prefix(roomOf(page))}chat`) ?? '').includes(text))
+  }
 }
 
 const problem = async page => await page.isVisible('#problem-dialog')
@@ -675,6 +681,51 @@ const scenarios = [
       await startGame(page)
       await play(page, 1)
       check.ok('the room is in localStorage', Object.keys(await page.evaluate(() => ({ ...localStorage }))).includes('game_state'))
+    },
+  },
+  {
+    name: 'database fails to open once',
+    about: 'once rooms are in the database, a page that can\'t open it saves nothing, and the next load finds the room untouched',
+    run: async ({ browser, servers, check }) => {
+      deploy(servers, newBundle)
+      const silentWhenAsked = () => {
+        if (sessionStorage.getItem('database-silent') !== null) {
+          Object.defineProperty(window, 'indexedDB', {
+            get: () => ({ open: () => ({}), databases: () => Promise.resolve([]) }),
+            configurable: true,
+          })
+        }
+      }
+      const device = await makeDevice(browser, servers, { before: [silentWhenAsked], relay: false })
+      const page = await device.open()
+      await startGame(page)
+      await play(page, 2)
+      await say(page, 'kept in the database')
+      check.equal('rooms are marked as moved', await page.evaluate(() => localStorage.getItem('rooms_in_database')), 'true')
+
+      await page.evaluate(() => sessionStorage.setItem('database-silent', 'yes'))
+      await reload(page)
+      const shown = await problem(page)
+      check.ok('the page says the database didn\'t open',
+        shown !== null && shown.headline.includes('couldn\'t open its game database') && shown.message.includes('TimeoutError'),
+        JSON.stringify(shown))
+      check.ok('the page says nothing is saved',
+        (await page.textContent('#problem-consequence')).includes('nothing you do in this room is saved'))
+      await dismissProblem(page)
+      check.ok('the saved chat isn\'t shown', !(await page.textContent('.chat-history')).includes('kept in the database'))
+      await say(page, 'typed without the database', { saved: false })
+      await sleep(300)
+      check.equal('room keys written to localStorage', (await storage(page)).localRoomKeys, [])
+
+      await page.evaluate(() => sessionStorage.removeItem('database-silent'))
+      await reload(page)
+      const stored = await storage(page)
+      const chat = await page.textContent('.chat-history')
+      check.equal('problems once the database opens', await problem(page), null)
+      check.equal('step once the database opens', step(stored), 2)
+      check.ok('the saved chat is back', chat.includes('kept in the database'))
+      check.ok('nothing from the unsaved page replaced it', !chat.includes('typed without the database'))
+      check.equal('generation', generation(stored, '*'), 0)
     },
   },
   {

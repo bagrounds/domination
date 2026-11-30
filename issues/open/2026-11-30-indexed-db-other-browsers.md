@@ -14,12 +14,13 @@ Known differences worth testing:
 
 - Safari can drop a page's IndexedDB connection while the page is in the background;
   later transactions fail until the page reconnects. The store reconnects once per failed
-  save (`send` in `src/Capability/RoomStore.purs`), tested only with a simulated closed
-  connection.
+  save (`send` in `src/Capability/RoomStore.purs`), tested in Chrome and `fake-indexeddb`
+  by closing the page's connection from the test.
 - `IDBTransaction.commit()` and the `durability` option are used when present and
   skipped when not.
-- Private browsing modes can refuse or shrink IndexedDB. A database that can't be opened
-  leaves the room in localStorage and says so.
+- Private browsing modes can refuse or shrink IndexedDB. Where rooms never moved to the
+  database, a database that can't be opened leaves the room in localStorage and says so.
+  Where they did, the page keeps its room in memory only and says it isn't saved.
 
 ## Tasks
 

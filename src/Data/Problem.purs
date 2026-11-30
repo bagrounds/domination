@@ -21,12 +21,12 @@ import Data.Generic.Rep (class Generic)
 import Data.Maybe (Maybe(..))
 import Data.Show.Generic (genericShow)
 import Data.String as String
-import Domination.Data.StorageError (LoadError(..), SaveError(..), printLoadError, printSaveError)
+import Domination.Data.StorageError (DatabaseFault, Fallback(..), LoadError(..), SaveError(..), printLoadError, printSaveError)
 
 data Problem
   = StorageFull { detail :: String }
   | StorageUnavailable { detail :: String }
-  | GameDatabaseUnavailable { detail :: String }
+  | GameDatabaseUnavailable DatabaseFault
   | SavedGameUnreadable { detail :: String }
   | UndoHistoryLost { step :: Int }
   | BotStuck { bot :: String, detail :: String }
@@ -110,7 +110,8 @@ consequence :: Problem -> String
 consequence = case _ of
   StorageFull _ -> "What you just did wasn't saved, so Undo and reloading the page may not bring it back."
   StorageUnavailable _ -> "Your game may not be saved, so Undo and reloading the page may not bring it back."
-  GameDatabaseUnavailable _ -> "Games saved in it aren't shown until it opens again. Until then this room is saved in local storage, which fills up much sooner."
+  GameDatabaseUnavailable { fallback: ToLocalStorage } -> "This room is saved in local storage instead, which fills up much sooner."
+  GameDatabaseUnavailable { fallback: ToMemory } -> "It holds the games saved in this browser, so they aren't shown, and nothing you do in this room is saved until it opens. Reload the page to try again."
   SavedGameUnreadable _ -> "That saved game wasn't loaded."
   UndoHistoryLost { step } -> "Saving step " <> show step <> " failed earlier, so Undo can't return to it. The game wasn't changed."
   BotStuck { bot } -> "The game may be stuck waiting for " <> bot <> "."

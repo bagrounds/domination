@@ -3,6 +3,8 @@
 -- | storage from any other refusal.
 module Domination.Data.StorageError
   ( BrowserFailure
+  , DatabaseFault
+  , Fallback(..)
   , LoadError(..)
   , SaveError(..)
   , SaveFailure
@@ -26,6 +28,21 @@ import Data.String as String
 type BrowserFailure = { name :: String, message :: String }
 
 type SaveFailure = { key :: String, chars :: Int, detail :: String }
+
+-- | Where a page keeps its room when it can't open the game database. A
+-- | browser whose rooms never moved to the database keeps them in
+-- | localStorage, as before there was one. Once they moved, the page keeps
+-- | its room in memory only: the database holds the real room, and anything
+-- | saved to localStorage meanwhile would replace it on the next load.
+data Fallback = ToLocalStorage | ToMemory
+
+derive instance eqFallback :: Eq Fallback
+derive instance genericFallback :: Generic Fallback _
+instance showFallback :: Show Fallback where
+  show = genericShow
+
+-- | Why a page isn't using the game database, and what it does instead.
+type DatabaseFault = { detail :: String, fallback :: Fallback }
 
 -- | `Superseded`: the save was skipped because the Storage panel deleted
 -- | data this page holds; the page must reload rather than write it back.

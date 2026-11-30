@@ -12,14 +12,14 @@ import Prelude
 import Data.Argonaut.Core (stringify)
 import Data.Argonaut.Decode.Class (class DecodeJson)
 import Data.Argonaut.Encode.Class (class EncodeJson, encodeJson)
-import Data.Either (Either(..), note)
-import Data.Maybe (Maybe(..))
+import Data.Either (Either(..), hush, note)
+import Data.Maybe (Maybe(..), fromMaybe)
 import Data.String as String
 import Domination.Capability.ClearGeneration as ClearGeneration
 import Domination.Capability.RoomStore (Legacy)
 import Domination.Data.RoomScope (LegacyEntry, legacyRecords)
 import Domination.Data.StorageError (BrowserFailure, LoadError(..), SaveError(..), describeBrowserFailure, saveError)
-import Domination.Data.StorageKey (StorageKey, printKey)
+import Domination.Data.StorageKey (DeviceKey(..), StorageKey(..), printKey)
 import Effect (Effect)
 import Effect.Class (class MonadEffect, liftEffect)
 import Util (mapLeft, readJson)
@@ -47,7 +47,11 @@ legacyRoomState :: Legacy
 legacyRoomState =
   { snapshot: legacyRecords <$> entries
   , remove: \{ key, value } -> removeIfUnchanged key value
+  , moved
+  , markMoved: moved >>= flip unless (void $ saveStorage (OnDevice RoomsInDatabase) true)
   }
+  where
+    moved = fromMaybe false <<< hush <$> loadStorage (OnDevice RoomsInDatabase)
 
 -- | Removes the entry at a name only while it still holds the given value;
 -- | tells whether it did.

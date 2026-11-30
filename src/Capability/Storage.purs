@@ -20,7 +20,7 @@ import Domination.Capability.RoomStore (RoomStore)
 import Domination.Capability.RoomStore as RoomStore
 import Domination.Data.Room (Room)
 import Domination.Data.RoomScope (recordAt, roomScope, scopeOf)
-import Domination.Data.StorageError (LoadError(..), SaveError(..), printSaveError)
+import Domination.Data.StorageError (DatabaseFault, LoadError(..), SaveError(..), printSaveError)
 import Domination.Data.StorageKey (StorageKey, printKey)
 import Effect (Effect)
 import Effect.Aff (Aff)
@@ -33,12 +33,12 @@ import Halogen.Subscription (Emitter)
 -- | A room save that succeeds has changed this page's copy of the room; if
 -- | the database then refuses it, the refusal arrives on `lateFailures`.
 -- | `databaseFault` tells why room state isn't in the database on this page,
--- | when it isn't.
+-- | and where it is kept instead, when it isn't.
 class Monad m <= Storage m where
   save :: forall a. EncodeJson a => DecodeJson a => StorageKey -> a -> m (Either SaveError Unit)
   load :: forall a. EncodeJson a => DecodeJson a => StorageKey -> m (Either LoadError a)
   lateFailures :: m (Emitter SaveError)
-  databaseFault :: m (Maybe String)
+  databaseFault :: m (Maybe DatabaseFault)
 
 instance storageHalogenM :: Storage m => Storage (HalogenM st act slots msg m) where
   save key = lift <<< save key
@@ -57,8 +57,8 @@ instance storageAppM :: Storage AppM where
 openRoomStore :: Room -> Aff RoomStore
 openRoomStore = RoomStore.open RoomDatabase.connect legacyRoomState <<< roomScope
 
--- | A room key is saved in the store's database, and in localStorage when
--- | the store has none; a device key always in localStorage.
+-- | A room key is saved where the store keeps its room, and in localStorage
+-- | when the store keeps none; a device key always in localStorage.
 saveIn :: forall a. EncodeJson a => StorageKey -> a -> RoomStore -> Effect (Either SaveError Unit)
 saveIn key value store = maybe inLocalStorage (flip RoomStore.saveRecord store >=> maybe inLocalStorage pure)
   $ recordAt key $ stringify $ encodeJson value

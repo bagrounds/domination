@@ -6,7 +6,9 @@
 -- |
 -- | Room state that an older version left in localStorage is moved into the
 -- | database first. When the database can't be used, room state stays in
--- | localStorage, exactly as before there was a database.
+-- | localStorage, exactly as before there was a database; unless this
+-- | browser's rooms already moved, in which case the page keeps its room in
+-- | memory only (Domination.Data.StorageError's `Fallback`).
 module Domination.Capability.RoomStore
   ( Legacy
   , RoomStore
@@ -34,7 +36,7 @@ import Domination.Capability.RoomDatabase as RoomDatabase
 import Domination.Data.Replica (Replica)
 import Domination.Data.Replica as Replica
 import Domination.Data.RoomRecord (Decision(..), Generation, RoomRecord, flushDecision, generationOf, importDecision, noRevision, recordSize, verifiedImports)
-import Domination.Data.StorageError (BrowserFailure, SaveError(..), describeBrowserFailure, isQuotaFailure, saveError)
+import Domination.Data.StorageError (BrowserFailure, DatabaseFault, Fallback(..), SaveError(..), describeBrowserFailure, isQuotaFailure, saveError)
 import Effect (Effect)
 import Effect.Aff (Aff, launchAff_)
 import Effect.Class (liftEffect)
@@ -47,9 +49,13 @@ import Halogen.Subscription as Subscription
 -- | Room state from before the database: `snapshot` lists it as it is now,
 -- | and `remove` deletes a record only while it still holds that value,
 -- | telling whether it did.
+-- | `markMoved` remembers, outside the database, that this browser's rooms
+-- | are in it; `moved` tells whether that was ever remembered.
 type Legacy =
   { snapshot :: Effect (Array RoomRecord)
   , remove :: RoomRecord -> Effect Boolean
+  , moved :: Effect Boolean
+  , markMoved :: Effect Unit
   }
 
 -- | `generation` is the room's generation when this page read it: the page
@@ -63,8 +69,11 @@ type Database =
   , superseded :: Ref Boolean
   }
 
+-- | Without the database, a room is kept as Domination.Data.StorageError's
+-- | `Fallback` says.
 data Backend
   = InDatabase Database
+  | InMemory { fault :: String, replica :: Ref Replica }
   | InLocalStorage { fault :: String }
 
 newtype RoomStore = RoomStore
@@ -73,12 +82,13 @@ newtype RoomStore = RoomStore
   , failures :: Emitter SaveError
   }
 
--- | Why this page keeps room state in localStorage instead of the database,
--- | when it does.
-databaseFault :: RoomStore -> Maybe String
+-- | Why this page isn't keeping its room in the database, and where it
+-- | keeps it instead, when it isn't.
+databaseFault :: RoomStore -> Maybe DatabaseFault
 databaseFault (RoomStore { backend }) = case backend of
   InDatabase _ -> Nothing
-  InLocalStorage { fault } -> Just fault
+  InMemory { fault } -> Just { detail: fault, fallback: ToMemory }
+  InLocalStorage { fault } -> Just { detail: fault, fallback: ToLocalStorage }
 
 -- | Saves that `save` accepted and the database then refused, even on a new
 -- | connection. A refused record stays in the page's copy and goes out again
@@ -87,21 +97,23 @@ lateFailures :: RoomStore -> Emitter SaveError
 lateFailures (RoomStore { failures }) = failures
 
 -- | Opens the room with the given scope: moves legacy room state into the
--- | database, then reads the room. Any failure on the way leaves the room in
--- | localStorage for this page, with its legacy state untouched.
+-- | database, then reads the room. Any failure on the way leaves legacy
+-- | state untouched, and the page without the database.
 open :: Aff (Either BrowserFailure Connection) -> Legacy -> String -> Aff RoomStore
 open connecting legacy scope = do
   { emitter: failures, listener: failed } <- liftEffect Subscription.create
-  backend <- either (InLocalStorage <<< { fault: _ } <<< describeBrowserFailure) InDatabase
-    <$> runExceptT (database failed)
+  backend <- runExceptT (database failed) >>= either (liftEffect <<< withoutDatabase <<< describeBrowserFailure) (pure <<< InDatabase)
   liftEffect $ Console.log $ describeBackend backend
   pure $ RoomStore { backend, failed, failures }
   where
+    withoutDatabase fault = legacy.moved >>=
+      if _ then InMemory <<< { fault, replica: _ } <$> Ref.new (Replica.hydrate ([] :: Array RoomRecord))
+      else pure $ InLocalStorage { fault }
     database failed = do
       connection <- ExceptT connecting
       ExceptT $ importLegacy connection legacy
       -- Whatever was cleared before now, this page never held.
-      lift $ liftEffect ClearGeneration.adopt
+      lift $ liftEffect $ ClearGeneration.adopt *> legacy.markMoved
       found <- ExceptT $ RoomDatabase.readRoom connection scope
       lift $ liftEffect do
         opened <-
@@ -117,6 +129,8 @@ describeBackend :: Backend -> String
 describeBackend = case _ of
   InDatabase { generation } -> "Storage: room " <> show generation.scope
     <> " is in the game database, generation " <> show generation.generation
+  InMemory { fault } -> "Storage: the game database, which holds this browser's rooms, is unavailable ("
+    <> fault <> "); this page's room is not saved"
   InLocalStorage { fault } -> "Storage: the game database is unavailable (" <> fault
     <> "); room state stays in local storage"
 
@@ -157,24 +171,26 @@ importLegacy connection legacy = runExceptT $ importRounds maxImportRounds
 otherRoom :: Database -> String
 otherRoom { generation } = "this page holds room " <> show generation.scope <> " only"
 
-inDatabase :: forall a. (Listener SaveError -> Database -> Effect a) -> RoomStore -> Effect (Maybe a)
-inDatabase operation (RoomStore { backend, failed }) = case backend of
-  InDatabase database -> Just <$> operation failed database
-  InLocalStorage _ -> pure Nothing
-
 -- | The value this page holds at a record's key, or why it holds none for
 -- | that room. Nothing when this page keeps room state in localStorage.
 loadRecord :: forall r. { key :: String, room :: String | r } -> RoomStore -> Effect (Maybe (Either String (Maybe String)))
-loadRecord { key, room } = inDatabase \_ database ->
-  if room == database.generation.scope
-    then Right <<< Replica.lookup key <$> Ref.read database.replica
-    else pure $ Left $ otherRoom database
+loadRecord { key, room } (RoomStore { backend }) = case backend of
+  InDatabase database
+    | room == database.generation.scope -> held database.replica
+    | otherwise -> pure $ Just $ Left $ otherRoom database
+  InMemory { replica } -> held replica
+  InLocalStorage _ -> pure Nothing
+  where
+    held replica = Just <<< Right <<< Replica.lookup key <$> Ref.read replica
 
--- | `Right` means the page's copy changed; the database follows at once,
--- | and a refusal arrives through `lateFailures`. Nothing when this page
--- | keeps room state in localStorage.
+-- | `Right` means the page's copy changed. With a database, it follows at
+-- | once, and a refusal arrives through `lateFailures`. Nothing when this
+-- | page keeps room state in localStorage.
 saveRecord :: RoomRecord -> RoomStore -> Effect (Maybe (Either SaveError Unit))
-saveRecord record = inDatabase \failed database -> acceptRecord failed database record
+saveRecord record (RoomStore { backend, failed }) = case backend of
+  InDatabase database -> Just <$> acceptRecord failed database record
+  InMemory { replica } -> Just (Right unit) <$ Ref.modify_ (Replica.write record.key record.value) replica
+  InLocalStorage _ -> pure Nothing
 
 acceptRecord :: Listener SaveError -> Database -> RoomRecord -> Effect (Either SaveError Unit)
 acceptRecord failed database record
