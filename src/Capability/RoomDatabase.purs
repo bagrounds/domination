@@ -9,6 +9,7 @@ module Domination.Capability.RoomDatabase
   , Outcome(..)
   , connect
   , defer
+  , discard
   , list
   , onSuperseded
   , open
@@ -30,7 +31,9 @@ import Effect.Aff (Aff, Milliseconds(..))
 import Effect.Aff.Compat (EffectFnAff, fromEffectFnAff)
 
 -- | An open database. Once another page upgrades or deletes the database
--- | the connection is closed for good, and every operation fails.
+-- | the connection is closed for good, and every operation fails. A browser
+-- | can also close a connection on its own, as when it runs out of disk or
+-- | suspends the page.
 foreign import data Connection :: Type
 
 -- | `Strict` waits until the write is on disk; `Relaxed` leaves that to the
@@ -69,6 +72,10 @@ foreign import listImpl :: Connection -> Failable (Array Listed)
 -- | connection.
 foreign import onSuperseded :: Connection -> Effect Unit -> Effect Unit
 
+-- | Gives up a connection that stopped working: it is closed, and `connect`
+-- | opens another.
+foreign import discard :: Connection -> Effect Unit
+
 -- | Runs an effect once the code now running has finished, before the
 -- | browser does anything else.
 foreign import defer :: Effect Unit -> Effect Unit
@@ -85,7 +92,8 @@ openTimeout = Milliseconds 5000.0
 open :: Milliseconds -> Aff (Either BrowserFailure Connection)
 open (Milliseconds timeout) = failable $ openImpl databaseName timeout
 
--- | This page's one connection, opened by whoever asks first.
+-- | This page's one connection, opened by whoever asks first, and again by
+-- | whoever asks after it was discarded.
 connect :: Aff (Either BrowserFailure Connection)
 connect = failable $ connectImpl databaseName timeout
   where

@@ -1,4 +1,4 @@
-import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
+import { IDBFactory, IDBKeyRange, IDBDatabase } from 'fake-indexeddb'
 
 // Each test starts in a browser that has no databases yet.
 export const freshBrowser = () => {
@@ -98,7 +98,24 @@ export const throwingBrowser = name => () => {
   }
 }
 
+// What a browser does to a page's connection when it runs out of disk or
+// suspends the page: closes it, without telling anyone.
+export const closeUnannounced = connection => () => {
+  connection.database.close()
+}
+
 // A database by Domination's name that something else made.
 export const foreignDatabaseImpl = name => settled(() => requested(indexedDB.open(name, 1)).then(database => {
   database.close()
 }))
+
+export const refuseWritesAsFull = () => {
+  const transaction = IDBDatabase.prototype.transaction
+  IDBDatabase.prototype.transaction = function (stores, mode, options) {
+    if (mode === 'readwrite') throw Object.assign(new Error('full'), { name: 'QuotaExceededError' })
+    return transaction.call(this, stores, mode, options)
+  }
+  return () => {
+    IDBDatabase.prototype.transaction = transaction
+  }
+}

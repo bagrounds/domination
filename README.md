@@ -22,7 +22,7 @@ or preview the latest push at [bagrounds.github.io/domination](https://bagrounds
 ## Game features
 * Custom deck building game logic
 * Games are configurable with a custom choice of cards
-* Game state and settings persist in local storage
+* Games, undo history and chat persist in the browser's IndexedDB; settings in local storage
 * Undo up to 10 actions
 * Play alone, or with as many friends as you can find
 * Private games: create a game in Settings → Game and share the invite link (`#room=<code>`)
@@ -119,6 +119,17 @@ That last command used to crash a tab within a minute
 it now passes. With `--fill-storage-kb 4800` the `chaos` scenario still finds
 [a device left a play behind](issues/open/2026-11-07-async-play-stale-game-after-failed-save.md).
 
+Browser tests of the move from local storage to the game database (IndexedDB). They play a game in the
+previous release, redeploy this build over it, and check what each tab then holds, so they need
+the previous release's bundle:
+```sh
+git fetch origin 19aa52d2f61796b68ecf4fbbbd5788dc4c071766 && git worktree add /tmp/old 19aa52d2f61796b68ecf4fbbbd5788dc4c071766  # v0.46.0
+(cd /tmp/old && npm ci && npm run bundle)
+npm run bundle
+cd e2e && npm ci
+npm run storage -- --old-bundle /tmp/old/dist/app.js
+```
+
 Model-check the sync algorithm with TLA+ (needs Java 11+):
 ```sh
 tla/check
@@ -172,7 +183,7 @@ Domination is a modern web-based deck building game that emphasizes peer-to-peer
 
 - A state-driven game engine written in PureScript using the Halogen framework
 - Real-time multiplayer support through WebRTC-based peer-to-peer networking
-- Persistent game state using browser local storage with 10-action undo capability
+- Persistent game state in the browser's IndexedDB with 10-action undo capability
 - Built-in chat system that integrates with the game state
 - Configurable game settings including:
   - Custom kingdom card selection
@@ -208,7 +219,7 @@ Domination follows a modern, capability-based architecture pattern:
 - State Management
   - Uses PureScript's lens system for immutable state updates
   - Maintains game history for undo functionality
-  - Persists state to local storage
+  - Persists each room's state to IndexedDB, and device settings to local storage
 - Type System
   - Leverages PureScript's strong typing for game rules
   - Uses algebraic data types for card actions and effects

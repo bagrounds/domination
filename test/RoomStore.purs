@@ -5,7 +5,7 @@ import Prelude
 import Data.Array (all, any, filter, length, sort, sortWith)
 import Data.Array as Array
 import Data.Either (Either(..), either, hush, isLeft, isRight)
-import Data.Foldable (for_)
+import Data.Foldable (for_, traverse_)
 import Data.Maybe (Maybe(..), isJust, isNothing, maybe)
 import Data.String (Pattern(..), contains)
 import Data.Traversable (for, traverse)
@@ -52,6 +52,12 @@ foreign import foreignDatabaseImpl :: String -> EffectFnAff Unit
 -- | A browser whose database answers only when the test says so.
 foreign import scriptedBrowser
   :: Effect { succeed :: Effect Unit, block :: Effect Unit, fail :: String -> Effect Unit, closed :: Effect Boolean }
+
+foreign import closeUnannounced :: Connection -> Effect Unit
+
+-- | Makes every write fail as a full disk does, until the returned effect
+-- | runs.
+foreign import refuseWritesAsFull :: Effect (Effect Unit)
 
 -- | A browser where asking for the database throws.
 foreign import throwingBrowser :: String -> Effect Unit
@@ -126,6 +132,22 @@ connecting = RoomDatabase.open $ Milliseconds 5000.0
 openRoom :: Legacy -> Room -> Aff RoomStore
 openRoom legacy = RoomStore.open connecting legacy <<< roomScope
 
+-- | The connections a page opened, newest last, and whether the database
+-- | can be reached at all.
+type Line = { opened :: Ref (Array Connection), reachable :: Ref Boolean }
+
+line :: Aff Line
+line = liftEffect $ { opened: _, reachable: _ } <$> Ref.new [] <*> Ref.new true
+
+connectingOn :: Line -> Aff (Either BrowserFailure Connection)
+connectingOn { opened, reachable } = liftEffect (Ref.read reachable) >>= if _
+  then connecting >>= traverse \connection -> connection <$ liftEffect (Ref.modify_ (_ <> [ connection ]) opened)
+  else pure $ Left { name: "UnknownError", message: "unreachable" }
+
+-- | Closes every connection the page opened, behind its back.
+cut :: Line -> Aff Unit
+cut { opened } = liftEffect $ Ref.read opened >>= traverse_ closeUnannounced
+
 -- | A page of a browser whose localStorage holds no room state.
 visit :: Room -> Aff RoomStore
 visit room = shelve [] >>= \shelf -> openRoom (legacyOn shelf) room
@@ -135,6 +157,10 @@ visit room = shelve [] >>= \shelf -> openRoom (legacyOn shelf) room
 -- | runs transactions in the order they were asked for.
 stored :: Aff (Array StoredEntry)
 stored = delay (Milliseconds 1.0) *> fromEffectFnAff (storedEntriesImpl databaseName)
+
+-- | The same, once a write that had to find a new connection has ended too.
+settled :: Aff (Array (Tuple String String))
+settled = delay (Milliseconds 50.0) *> storedValues
 
 storedValues :: Aff (Array (Tuple String String))
 storedValues = sort <<< map (\{ key, value } -> Tuple key value) <$> stored
@@ -185,7 +211,7 @@ samples count = liftEffect <<< randomSample' count
 -- ── Tests ──
 
 room_store_tests :: Array AffTest
-room_store_tests = schema_tests <> saving_tests <> import_tests <> generation_tests <> unavailable_tests <> inspection_tests
+room_store_tests = schema_tests <> saving_tests <> import_tests <> generation_tests <> reconnection_tests <> unavailable_tests <> inspection_tests
 
 schema_tests :: Array AffTest
 schema_tests =
@@ -474,6 +500,102 @@ generation_tests =
         pure $ all_success
           [ assertEquals told [ Superseded { key: "abc" } ]
           , assertEquals refused (Left $ Superseded { key: "room/abc/game_state" })
+          ]
+    }
+  ]
+
+reconnection_tests :: Array AffTest
+reconnection_tests =
+  [ { name: "a save after the browser closed the connection goes out on a new one, and nobody is told"
+    , test: do
+        wire <- line
+        shelf <- shelve []
+        store <- RoomStore.open (connectingOn wire) (legacyOn shelf) $ roomScope roomA
+        heard <- refusals store
+        _ <- save store (game roomA) "turn 1"
+        _ <- stored
+        cut wire
+        _ <- save store (game roomA) "turn 2"
+        entries <- settled
+        told <- liftEffect $ Ref.read heard
+        connections <- liftEffect $ length <$> Ref.read wire.opened
+        pure $ all_success
+          [ assertEquals entries [ Tuple "room/abc/game_state" $ json "turn 2" ]
+          , assertEquals told []
+          , assertEquals connections 2
+          ]
+    }
+  , { name: "when the browser also emptied the database, the page's whole room goes back, at the generation the page read"
+    , test: do
+        wire <- line
+        shelf <- shelve [ entry (InRoom roomA Chat) "hello" ]
+        store <- RoomStore.open (connectingOn wire) (legacyOn shelf) $ roomScope roomA
+        heard <- refusals store
+        _ <- save store (InRoom roomA $ UndoStep 1) "turn 1"
+        _ <- stored
+        before <- generation roomA
+        cut wire
+        fromEffectFnAff $ deleteDatabaseImpl databaseName
+        _ <- save store (game roomA) "turn 2"
+        entries <- settled
+        told <- liftEffect $ Ref.read heard
+        after <- generation roomA
+        pure $ all_success
+          [ assertEquals entries
+              [ Tuple "room/abc/chat" $ json "hello"
+              , Tuple "room/abc/game_state" $ json "turn 2"
+              , Tuple "room/abc/game_state_1" $ json "turn 1"
+              ]
+          , assertEquals told []
+          , assertEquals [ before, after ] [ 1, 1 ]
+          ]
+    }
+  , { name: "when the database can't be reached again the save is refused once, and goes out with the next save that can"
+    , test: do
+        wire <- line
+        shelf <- shelve []
+        store <- RoomStore.open (connectingOn wire) (legacyOn shelf) $ roomScope roomA
+        heard <- refusals store
+        cut wire
+        liftEffect $ Ref.write false wire.reachable
+        _ <- save store (game roomA) "turn 1"
+        _ <- settled
+        told <- liftEffect $ Ref.read heard
+        loaded <- load store $ game roomA
+        liftEffect $ Ref.write true wire.reachable
+        _ <- save store (InRoom roomA Chat) "hello"
+        entries <- settled
+        later <- liftEffect $ Ref.read heard
+        pure $ all_success
+          [ case told of
+              [ SaveRejected { key, detail } ] -> all_success
+                [ assertEquals key "room/abc/game_state"
+                , contains (Pattern "InvalidStateError") detail <?> detail
+                ]
+              other -> Failed $ show other
+          , assertEquals loaded (Right "turn 1")
+          , assertEquals entries
+              [ Tuple "room/abc/chat" $ json "hello", Tuple "room/abc/game_state" $ json "turn 1" ]
+          , assertEquals (length later) 1
+          ]
+    }
+  , { name: "a full storage is refused without trying another connection"
+    , test: do
+        wire <- line
+        shelf <- shelve []
+        store <- RoomStore.open (connectingOn wire) (legacyOn shelf) $ roomScope roomA
+        heard <- refusals store
+        restore <- liftEffect refuseWritesAsFull
+        _ <- save store (game roomA) "turn 1"
+        _ <- settled
+        liftEffect restore
+        told <- liftEffect $ Ref.read heard
+        connections <- liftEffect $ length <$> Ref.read wire.opened
+        pure $ all_success
+          [ case told of
+              [ QuotaExceeded { key } ] -> assertEquals key "room/abc/game_state"
+              other -> Failed $ show other
+          , assertEquals connections 1
           ]
     }
   ]

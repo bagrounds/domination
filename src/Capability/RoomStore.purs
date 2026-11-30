@@ -34,7 +34,7 @@ import Domination.Capability.RoomDatabase as RoomDatabase
 import Domination.Data.Replica (Replica)
 import Domination.Data.Replica as Replica
 import Domination.Data.RoomRecord (Decision(..), Generation, RoomRecord, flushDecision, generationOf, importDecision, noRevision, recordSize, verifiedImports)
-import Domination.Data.StorageError (BrowserFailure, SaveError(..), describeBrowserFailure, saveError)
+import Domination.Data.StorageError (BrowserFailure, SaveError(..), describeBrowserFailure, isQuotaFailure, saveError)
 import Effect (Effect)
 import Effect.Aff (Aff, launchAff_)
 import Effect.Class (liftEffect)
@@ -55,7 +55,8 @@ type Legacy =
 -- | `generation` is the room's generation when this page read it: the page
 -- | may write only while the database still has it.
 type Database =
-  { connection :: Connection
+  { connection :: Ref Connection
+  , connecting :: Aff (Either BrowserFailure Connection)
   , generation :: Generation
   , replica :: Ref Replica
   , flushQueued :: Ref Boolean
@@ -79,8 +80,9 @@ databaseFault (RoomStore { backend }) = case backend of
   InDatabase _ -> Nothing
   InLocalStorage { fault } -> Just fault
 
--- | Saves that `save` accepted and the database then refused. A refused
--- | record stays in the page's copy and goes out again with the next save.
+-- | Saves that `save` accepted and the database then refused, even on a new
+-- | connection. A refused record stays in the page's copy and goes out again
+-- | with the next save.
 lateFailures :: RoomStore -> Emitter SaveError
 lateFailures (RoomStore { failures }) = failures
 
@@ -103,8 +105,9 @@ open connecting legacy scope = do
       found <- ExceptT $ RoomDatabase.readRoom connection scope
       lift $ liftEffect do
         opened <-
-          { connection, generation: { scope, generation: generationOf scope found.generations }, replica: _, flushQueued: _, superseded: _ }
-            <$> Ref.new (Replica.hydrate found.records)
+          { connection: _, connecting, generation: { scope, generation: generationOf scope found.generations }, replica: _, flushQueued: _, superseded: _ }
+            <$> Ref.new connection
+            <*> Ref.new (Replica.hydrate found.records)
             <*> Ref.new false
             <*> Ref.new false
         RoomDatabase.onSuperseded connection $ supersede failed opened
@@ -195,20 +198,43 @@ supersede failed database = do
   Ref.write true database.superseded
   Subscription.notify failed $ Superseded { key: database.generation.scope }
 
--- | Sends every unconfirmed record to the database in one transaction.
+data Attempt = FirstAttempt | OnNewConnection
+
+derive instance eqAttempt :: Eq Attempt
+
 flush :: Listener SaveError -> Database -> Effect Unit
 flush failed database = do
   Ref.write false database.flushQueued
+  send FirstAttempt failed database
+
+-- | Sends every unconfirmed record to the database in one transaction. A
+-- | write that fails for any reason but a full storage is tried once more on
+-- | a new connection, with the page's whole copy: browsers close connections
+-- | on their own, and may have emptied the database when they did.
+send :: Attempt -> Listener SaveError -> Database -> Effect Unit
+send attempt failed database = do
   batch <- Replica.pending <$> Ref.read database.replica
   superseded <- Ref.read database.superseded
   unless (superseded || null batch) $ launchAff_ do
-    written <- RoomDatabase.revise database.connection Relaxed (pure [])
+    connection <- liftEffect $ Ref.read database.connection
+    written <- RoomDatabase.revise connection Relaxed (pure [])
       (pure <<< flushDecision database.generation (record <$> batch))
-    liftEffect $ case written of
-      Right Committed -> Ref.modify_ (Replica.settle batch) database.replica
-      Right Abandoned -> supersede failed database
-      Left failure -> Subscription.notify failed $ saveError
-        { key: joinWith ", " $ _.key <$> batch, chars: sum $ recordSize <$> batch }
-        failure
+    case written of
+      Right Committed -> liftEffect $ Ref.modify_ (Replica.settle batch) database.replica
+      Right Abandoned -> liftEffect $ supersede failed database
+      Left failure
+        | attempt == FirstAttempt && not (isQuotaFailure failure) ->
+            reconnect connection >>= liftEffect <<< either (const $ refuse batch failure) resendOn
+        | otherwise -> liftEffect $ refuse batch failure
   where
     record { key, value } = { key, room: database.generation.scope, value }
+    reconnect broken = liftEffect (RoomDatabase.discard broken) *> database.connecting
+    resendOn connection = do
+      Console.log "Storage: reconnected to the game database after a failed save"
+      Ref.write connection database.connection
+      RoomDatabase.onSuperseded connection $ supersede failed database
+      Ref.modify_ Replica.resend database.replica
+      send OnNewConnection failed database
+    refuse batch failure = Subscription.notify failed $ saveError
+      { key: joinWith ", " $ _.key <$> batch, chars: sum $ recordSize <$> batch }
+      failure

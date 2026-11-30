@@ -19,7 +19,7 @@ import Domination.Data.RoomRecord (Decision(..), Found, Generation, Revision, Ro
 import Domination.Data.RoomScope (LegacyEntry, legacyRecords, recordAt, roomScope, scopeOf, scopeRoom)
 import Domination.Data.StorageKey (DeviceKey(..), StorageKey(..), allDeviceKeys, printKey)
 import Effect (Effect)
-import Test.QuickCheck (Result, assertEquals, (<?>))
+import Test.QuickCheck (Result(..), assertEquals, (<?>))
 import Test.QuickCheck.Gen (Gen, arrayOf, chooseInt, elements, oneOf)
 import Test.Room (all_success, quick_check)
 import Test.Storage (codeGen, roomGen, roomKeyGen, strangeNameGen, stringOf, unsafeCode)
@@ -187,16 +187,32 @@ scope_tests =
 
 decision_tests :: Array EffectTest
 decision_tests =
-  [ { name: "∀ database: a page writes exactly while its room is at the generation it read"
+  [ { name: "∀ database: a page writes its records, and only them, unless its room moved past the generation it read"
     , test: quick_check 300 do
         found <- foundGen
         scope <- roomScope <$> smallRoomGen
         generation <- chooseInt 0 5
         puts <- recordsGen
-        let current = generationOf scope found.generations == generation
-        pure $ flushDecision { scope, generation } puts found
-          == (if current then Commit { puts, deletes: [], generations: [] } else Abandon)
-          <?> show { scope, generation }
+        pure $ case compare (generationOf scope found.generations) generation, flushDecision { scope, generation } puts found of
+          GT, Abandon -> Success
+          EQ, Commit revision -> assertEquals revision { puts, deletes: [], generations: [] }
+          LT, Commit revision -> assertEquals revision { puts, deletes: [], generations: [ { scope, generation } ] }
+          _, decision -> Failed $ show decision
+    }
+  , { name: "∀ database the browser emptied: a page's write puts its room back at the generation the page read"
+    , test: quick_check 300 do
+        scope <- roomScope <$> smallRoomGen
+        generation <- chooseInt 0 5
+        puts <- recordsGen
+        let
+          emptied = { records: Map.empty, generations: Map.empty }
+          restored = case flushDecision { scope, generation } puts (find [] emptied) of
+            Commit revision -> revised revision emptied
+            Abandon -> emptied
+        pure $ all_success
+          [ assertEquals (Array.fromFoldable $ Map.values restored.records) (Array.sortWith _.key puts)
+          , assertEquals (generationIn restored scope) generation
+          ]
     }
   , { name: "∀ room nobody replaced: it is at generation 0"
     , test: quick_check 100 do
@@ -299,12 +315,13 @@ decision_tests =
 
 -- ── The page's copy ──
 
-data Step = Write String String | Begin | End Boolean
+data Step = Write String String | Begin | End Boolean | Resend
 
 stepsGen :: Gen (Array Step)
 stepsGen = arrayOf $ oneOf $ NEA.cons' (Write <$> keyGen <*> valueGen)
   [ pure Begin
   , End <$> elements (NEA.cons' true [ true, false ])
+  , pure Resend
   ]
   where
     keyGen = elements $ NEA.cons' "a" [ "b", "c" ]
@@ -327,6 +344,7 @@ run world = case _ of
     { replica = Replica.write key value world.replica, copy = Map.insert key value world.copy }
   Begin -> world
     { sent = List.snoc world.sent { batch: Replica.pending world.replica, copy: world.copy } }
+  Resend -> world { replica = Replica.resend world.replica }
   End succeeded -> case world.sent of
     Nil -> world
     write : later -> (if succeeded then commit write else identity) world { sent = later }
@@ -382,6 +400,14 @@ replica_tests =
             End _ -> End false
             step -> step) steps
           world = foldl run start failing
+        pure $ assertEquals
+          (sort $ (\{ key, value } -> Tuple key value) <$> Replica.pending world.replica)
+          (Map.toUnfoldable world.copy)
+    }
+  , { name: "∀ writes and database writes: after forgetting every confirmation, the next write carries the whole copy"
+    , test: quick_check 300 do
+        steps <- stepsGen
+        let world = foldl run start $ steps <> [ Resend ]
         pure $ assertEquals
           (sort $ (\{ key, value } -> Tuple key value) <$> Replica.pending world.replica)
           (Map.toUnfoldable world.copy)

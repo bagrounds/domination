@@ -7,6 +7,7 @@ module Domination.Data.StorageError
   , SaveError(..)
   , SaveFailure
   , describeBrowserFailure
+  , isQuotaFailure
   , maxBrowserErrorLength
   , printLoadError
   , printSaveError
@@ -53,11 +54,14 @@ instance showLoadError :: Show LoadError where
 quotaErrorNames :: Array String
 quotaErrorNames = [ "QuotaExceededError", "NS_ERROR_DOM_QUOTA_REACHED" ]
 
+isQuotaFailure :: BrowserFailure -> Boolean
+isQuotaFailure { name } = name `elem` quotaErrorNames
+
 saveError :: { key :: String, chars :: Int } -> BrowserFailure -> SaveError
 saveError { key, chars } failure = constructor { key, chars, detail: describeBrowserFailure failure }
   where
     constructor
-      | failure.name `elem` quotaErrorNames = QuotaExceeded
+      | isQuotaFailure failure = QuotaExceeded
       | otherwise = SaveRejected
 
 describeBrowserFailure :: BrowserFailure -> String

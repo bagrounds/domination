@@ -80,12 +80,16 @@ isStored found { key, value } = storedValue found key == Just value
 advance :: Found -> String -> Generation
 advance { generations } scope = { scope, generation: generationOf scope generations + 1 }
 
--- | A page writes its changed records only while its room is still at the
--- | generation the page read it under.
+-- | A page writes its changed records only while its room hasn't moved past
+-- | the generation the page read it under. Generations only go up, so a
+-- | database behind the page's is one the browser emptied: the page's copy is
+-- | all that is left of the room, and it goes back with its generation.
 flushDecision :: Generation -> Array RoomRecord -> Found -> Decision
-flushDecision { scope, generation } puts { generations }
-  | generationOf scope generations == generation = Commit noRevision { puts = puts }
-  | otherwise = Abandon
+flushDecision held@{ scope, generation } puts { generations } =
+  case compare (generationOf scope generations) generation of
+    EQ -> Commit noRevision { puts = puts }
+    LT -> Commit noRevision { puts = puts, generations = [ held ] }
+    GT -> Abandon
 
 -- | Copies legacy records over whatever the database holds: a room key still
 -- | in localStorage was written after the last import, which removed every

@@ -9,6 +9,7 @@ module Domination.Data.Replica
   , hydrate
   , lookup
   , pending
+  , resend
   , settle
   , unsaved
   , write
@@ -52,6 +53,14 @@ write key value (Replica replica) = Replica
   { values: Map.insert key value replica.values
   , unconfirmed: Map.insert key replica.writes replica.unconfirmed
   , writes: replica.writes + 1
+  }
+
+-- | Forgets every confirmation, for a database that may no longer hold what
+-- | it confirmed: the next write carries the whole copy.
+resend :: Replica -> Replica
+resend (Replica replica) = Replica replica
+  { unconfirmed = replica.writes <$ replica.values
+  , writes = replica.writes + 1
   }
 
 -- | Every record the database hasn't confirmed, as it is now.

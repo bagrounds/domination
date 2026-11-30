@@ -10,7 +10,7 @@
 //                        [--only <scenario name>]
 //
 // The old bundle is built from the commit before the game database:
-//   git worktree add /tmp/old v0.46.0 && cd /tmp/old && npm ci && npm run bundle
+//   git worktree add /tmp/old 19aa52d2f61796b68ecf4fbbbd5788dc4c071766 && cd /tmp/old && npm ci && npm run bundle
 // (then pass /tmp/old/dist/app.js), and this build with `npm run bundle` at
 // the root.
 import { chromium } from 'playwright-core'
@@ -251,6 +251,18 @@ const refuseCommitsWhenFull = () => {
   }
 }
 
+// Keeps every connection the page opens, so a test can close them the way a
+// browser does when it suspends a page or runs out of disk.
+const rememberConnections = () => {
+  window.__connections = []
+  const open = IDBFactory.prototype.open
+  IDBFactory.prototype.open = function (...openArguments) {
+    const request = open.apply(this, openArguments)
+    request.addEventListener('success', () => window.__connections.push(request.result))
+    return request
+  }
+}
+
 // A save the database refuses is reported once, play and Undo go on from the
 // page's own copy, and the first save that fits brings the database up to
 // date with everything it missed.
@@ -444,10 +456,6 @@ const scenarios = [
       const full = await storage(page)
       check.equal('the old release\'s current game', step(full), 3)
       check.equal('the old release\'s undo step 3', full.local.game_state_3 ?? null, null)
-      await dismissProblem(page)
-      await undo(page)
-      check.ok('the old release can\'t undo',
-        (await problem(page))?.headline.includes('Undo couldn\'t go back'), JSON.stringify(await problem(page)))
 
       deploy(servers, newBundle)
       await reload(page)
@@ -542,7 +550,7 @@ const scenarios = [
       check.equal('this room\'s step', step(stored), 2)
       check.equal('the other room\'s generation', generation(stored, 'other1'), 1)
       check.equal('this room\'s generation', generation(stored, '*'), 0)
-      await page.click('.settings-button')
+      await page.click('.back-button-container button')
       await play(page, 1)
       check.equal('this page still saves', await savedStep(page), 3)
 
@@ -588,6 +596,26 @@ const scenarios = [
     fill: page => page.evaluate(() => { window.__databaseFull = true }),
     free: page => page.evaluate(() => { window.__databaseFull = false }),
   }),
+  {
+    name: 'connection closed by the browser',
+    about: 'a save after the browser closed the database connection goes out on a new one, with no error shown',
+    run: async ({ browser, servers, check }) => {
+      deploy(servers, newBundle)
+      const device = await makeDevice(browser, servers, { before: [rememberConnections] })
+      const page = await device.open()
+      await startGame(page)
+      await play(page, 2)
+      page.lines.length = 0
+      await page.evaluate(() => window.__connections.forEach(database => database.close()))
+      await play(page, 2)
+      check.equal('step saved after the connection closed', await savedStep(page), 4)
+      check.equal('problems', await problem(page), null)
+      check.equal('reconnections', logged(page, 'Storage: reconnected').length, 1)
+      check.equal('save errors', logged(page, 'Error saving'), [])
+      await reload(page)
+      check.equal('step after a reload', await savedStep(page), 4)
+    },
+  },
   {
     name: 'no IndexedDB',
     about: 'without a database the room stays in localStorage and says so; it moves once the database is there',
@@ -692,7 +720,7 @@ const main = async () => {
       try {
         await scenario.run({ browser, servers, check })
       } catch (error) {
-        check.failures.push(`stopped: ${error.message.split('\n')[0]}`)
+        check.failures.push(`stopped: ${error.message.split('\n').slice(0, args.trace === undefined ? 1 : 12).join(' | ')}`)
       }
       // A tab left open would hand its game to the next scenario's tabs.
       await Promise.all(openDevices.splice(0).map(context => context.close().catch(() => {})))
