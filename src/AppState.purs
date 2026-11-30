@@ -121,6 +121,7 @@ type AppState =
   , renameProposals :: Proposals
   , notices :: Notices
   , failedSaves :: FailedSaves
+  , databaseFault :: Maybe String
   , problemLink :: String
   }
 
@@ -280,6 +281,7 @@ newApp =
   , renameProposals: Map.empty
   , notices: noNotices
   , failedSaves: Map.empty
+  , databaseFault: Nothing
   , problemLink: prefilledUrl ""
   }
 

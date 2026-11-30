@@ -209,6 +209,7 @@ everyProblem :: Array Problem
 everyProblem =
   [ StorageFull { detail: "" }
   , StorageUnavailable { detail: "" }
+  , GameDatabaseUnavailable { detail: "" }
   , SavedGameUnreadable { detail: "" }
   , UndoHistoryLost { step: 3 }
   , BotStuck { bot: "Big Money Bot (Player 2)", detail: "" }
@@ -226,6 +227,7 @@ problemGen = do
   bot <- textGen 10
   elements $ NEA.cons' (StorageFull { detail })
     [ StorageUnavailable { detail }
+    , GameDatabaseUnavailable { detail }
     , SavedGameUnreadable { detail }
     , UndoHistoryLost { step }
     , BotStuck { bot, detail }

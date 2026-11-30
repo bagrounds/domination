@@ -52,6 +52,7 @@ render view = HH.div
 renderSnapshot :: forall w. StorageView -> StorageSnapshot -> Array (HTML w AppAction)
 renderSnapshot view snapshot@{ discovery } =
   [ HH.p_ [ HH.text $ discovery.origin <> " · " <> persistence ]
+  , HH.p_ [ HH.text $ gameDatabaseLine sections ]
   , HH.p_ [ HH.text $ localStorageLine sections ]
   ]
   <> maybe [] (\{ usage, quota } -> [ HH.p_ [ HH.text $ estimateLine usage quota ] ]) discovery.estimate
@@ -74,14 +75,25 @@ renderSnapshot view snapshot@{ discovery } =
       | null areas = []
       | otherwise = [ HH.p [ HP.class_ Css.storageNote ] [ HH.text $ "Empty: " <> joinWith ", " (areaName <$> areas) ] ]
 
+areaSummary :: Area -> Array Section -> Summary
+areaSummary area sections = summaryOf
+  $ filter ((_ == area) <<< areaOf <<< _.locator)
+  $ sections >>= _.items
+
+-- | Room state, which the browser counts against its estimate below rather
+-- | than against localStorage's small limit.
+gameDatabaseLine :: Array Section -> String
+gameDatabaseLine sections = "Game database: " <> formatSize Characters (toNumber size)
+  <> " in " <> countOf "record" entries
+  where
+    Summary { size, entries } = areaSummary GameDatabase sections
+
 localStorageLine :: Array Section -> String
 localStorageLine sections = "Local storage: " <> formatSize Characters (toNumber size)
   <> " in " <> countOf "key" entries <> " (" <> roughShare usualLimit (toNumber size)
   <> " of the usual limit of about 5 million characters)"
   where
-    Summary { size, entries } = summaryOf
-      $ filter ((_ == LocalStorage) <<< areaOf <<< _.locator)
-      $ sections >>= _.items
+    Summary { size, entries } = areaSummary LocalStorage sections
     usualLimit = 5242880.0
 
 estimateLine :: Number -> Number -> String
@@ -157,13 +169,15 @@ renderItem view snapshot items i@{ locator, size } = HH.div
     selection = OneItem locator
     plan = removalPlan (context view.room snapshot.scope) items selection
     valueButtons = case locator of
-      WebStorageKey _ _ ->
-        [ case view.panel.shown of
-            Just shown | shown.locator == locator -> HH.button [ HE.onClick \_ -> HideStoredValue ] [ HH.text "Hide" ]
-            _ -> HH.button [ HE.onClick \_ -> ShowStoredValue locator ] [ HH.text "Show" ]
-        , HH.button [ HE.onClick \_ -> CopyStoredValue locator ] [ HH.text "Copy" ]
-        ]
+      WebStorageKey _ _ -> showAndCopy
+      DatabaseRecord _ -> showAndCopy
       _ -> []
+    showAndCopy =
+      [ case view.panel.shown of
+          Just shown | shown.locator == locator -> HH.button [ HE.onClick \_ -> HideStoredValue ] [ HH.text "Hide" ]
+          _ -> HH.button [ HE.onClick \_ -> ShowStoredValue locator ] [ HH.text "Show" ]
+      , HH.button [ HE.onClick \_ -> CopyStoredValue locator ] [ HH.text "Copy" ]
+      ]
     shownValue = case view.panel.shown of
       Just shown | shown.locator == locator ->
         [ HH.textarea

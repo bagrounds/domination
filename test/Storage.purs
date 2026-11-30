@@ -1,4 +1,4 @@
-module Test.Storage (storage_panel_tests) where
+module Test.Storage (codeGen, roomGen, roomKeyGen, storageKeyGen, storage_panel_tests, strangeNameGen, stringOf, unsafeCode) where
 
 import Prelude
 

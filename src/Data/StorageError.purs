@@ -21,7 +21,7 @@ import Data.Generic.Rep (class Generic)
 import Data.Show.Generic (genericShow)
 import Data.String as String
 
--- | An exception thrown by the Web Storage API, by name and message.
+-- | An exception thrown by a browser storage API, by name and message.
 type BrowserFailure = { name :: String, message :: String }
 
 type SaveFailure = { key :: String, chars :: Int, detail :: String }
@@ -72,11 +72,11 @@ printSaveError :: SaveError -> String
 printSaveError = case _ of
   QuotaExceeded failure -> printSaveFailure failure
   SaveRejected failure -> printSaveFailure failure
-  Superseded { key } -> "Skipped saving to local storage after its data was cleared."
+  Superseded { key } -> "Skipped saving to browser storage after its data was cleared."
     <> " key: '" <> key <> "'"
 
 printSaveFailure :: SaveFailure -> String
-printSaveFailure { key, chars, detail } = "Error saving to local storage."
+printSaveFailure { key, chars, detail } = "Error saving to browser storage."
   <> " key: '" <> key <> "'"
   <> " (" <> show chars <> " chars)"
   <> " error: '" <> String.take maxBrowserErrorLength detail <> "'"
@@ -85,4 +85,4 @@ printLoadError :: LoadError -> String
 printLoadError = case _ of
   Absent { key } -> "Error loading item from storage at key: '" <> key <> "'"
   Unreadable { key, detail } -> "Error reading item from storage at key: '" <> key <> "' error: '" <> detail <> "'"
-  LoadUnavailable { key, detail } -> "Error accessing local storage at key: '" <> key <> "' error: '" <> detail <> "'"
+  LoadUnavailable { key, detail } -> "Error accessing browser storage at key: '" <> key <> "' error: '" <> detail <> "'"

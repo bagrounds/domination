@@ -13,15 +13,22 @@ module Domination.Capability.StorageInspector
 
 import Prelude
 
-import Data.Either (Either(..), either)
-import Data.Maybe (Maybe(..), maybe)
+import Control.Monad.Except.Trans (ExceptT(..), runExceptT)
+import Data.Array (head, mapMaybe, null, partition)
+import Data.Either (Either(..), either, hush)
+import Data.Maybe (Maybe(..), isJust, maybe)
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
 import Effect (Effect)
 import Effect.Aff (Aff)
 import Effect.Aff.Compat (EffectFnAff, fromEffectFnAff)
 import Effect.Class (liftEffect)
+import Domination.Capability.RoomDatabase (Connection, Durability(..))
+import Domination.Capability.RoomDatabase as RoomDatabase
+import Domination.Data.RoomRecord (Decision(..), eraseDecision)
+import Domination.Data.StorageError (BrowserFailure, describeBrowserFailure)
 import Domination.Data.StorageInventory (Area(..), Discovery, Entry, Estimate, Locator(..), Removal(..), WebStorage(..), allAreas)
+import Util (mapLeft)
 
 type Named = { name :: String, size :: Int }
 
@@ -83,8 +90,16 @@ sized locator { name, size } = { locator: locator name, size: Just size }
 localStorageEntries :: Effect (Array Entry)
 localStorageEntries = either (const []) (map $ sized $ WebStorageKey Local) <$> failable localEntries
 
+-- | Runs one operation on this page's connection to the game database,
+-- | with any failure as the text the panel shows.
+inDatabase :: forall a. (Connection -> Aff (Either BrowserFailure a)) -> Aff (Either String a)
+inDatabase operation = mapLeft describeBrowserFailure
+  <$> runExceptT (ExceptT RoomDatabase.connect >>= ExceptT <<< operation)
+
 discoverArea :: Area -> Aff (Either String (Array Entry))
 discoverArea = case _ of
+  GameDatabase -> map (map \{ key, size } -> { locator: DatabaseRecord key, size: Just size })
+    <$> inDatabase RoomDatabase.list
   LocalStorage -> liftEffect $ map (map $ sized $ WebStorageKey Local) <$> failable localEntries
   SessionStorage -> liftEffect $ map (map $ sized $ WebStorageKey Session) <$> failable sessionEntries
   Cookies -> liftEffect $ map (map $ sized Cookie) <$> failable cookieEntries
@@ -103,10 +118,13 @@ discover = { origin: _, areas: _, estimate: _ }
   <*> traverse (\area -> { area, found: _ } <$> discoverArea area) allAreas
   <*> fromEffectFnAff (estimateImpl Just Nothing)
 
--- | A Web Storage value, for showing or copying; other areas have none.
-readValue :: Locator -> Effect (Maybe String)
+-- | A Web Storage value or a database record's, for showing or copying;
+-- | other areas have none.
+readValue :: Locator -> Aff (Maybe String)
 readValue = case _ of
-  WebStorageKey which name -> readWebStorageImpl (webStorageName which) Just Nothing name
+  WebStorageKey which name -> liftEffect $ readWebStorageImpl (webStorageName which) Just Nothing name
+  DatabaseRecord key -> (hush >=> map _.value <<< head <<< _.records)
+    <$> inDatabase (flip RoomDatabase.readKeys [ key ])
   _ -> pure Nothing
 
 remover :: Locator -> Maybe Remover
@@ -116,6 +134,7 @@ remover = case _ of
   Cache name -> Just $ deleteCacheImpl name
   Registration { scope } -> Just $ unregisterImpl scope
   OriginFile name -> Just $ removeFileImpl name
+  DatabaseRecord _ -> Nothing
   Cookie _ -> Nothing
 
 removeOne :: Locator -> Aff Removal
@@ -123,6 +142,25 @@ removeOne = remover >>> maybe
   (pure $ Failed "a script can't reliably remove cookies")
   \removeIt -> fromEffectFnAff $ removeIt Removed Waiting Failed
 
--- | Removes each entry in turn, reporting how each went.
+recordKey :: Locator -> Maybe String
+recordKey = case _ of
+  DatabaseRecord key -> Just key
+  _ -> Nothing
+
+-- | Deletes database records all together or not at all, and moves their
+-- | rooms to a new generation in the same transaction, so no page that
+-- | holds them can write them back.
+eraseRecords :: Array String -> Aff Removal
+eraseRecords keys = either Failed (const Removed)
+  <$> inDatabase \connection -> RoomDatabase.revise connection Relaxed (pure keys) (pure <<< Commit <<< eraseDecision)
+
+-- | Removes the database records in one transaction and every other entry
+-- | in turn, reporting how each went.
 remove :: Array Locator -> Aff (Array (Tuple Locator Removal))
-remove = traverse \locator -> Tuple locator <$> removeOne locator
+remove locators = append
+  <$> removeRecords (partition (isJust <<< recordKey) locators).yes
+  <*> traverse (\locator -> Tuple locator <$> removeOne locator) (partition (isJust <<< recordKey) locators).no
+  where
+    removeRecords records
+      | null records = pure []
+      | otherwise = (\removal -> flip Tuple removal <$> records) <$> eraseRecords (mapMaybe recordKey records)

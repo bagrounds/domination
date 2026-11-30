@@ -1,0 +1,126 @@
+-- | The browser edge of the game database: IndexedDB, holding one record per
+-- | room storage key and one generation per room
+-- | (Domination.Data.RoomRecord). Every operation is one transaction and
+-- | reports how that transaction ended.
+module Domination.Capability.RoomDatabase
+  ( Connection
+  , Durability(..)
+  , Listed
+  , Outcome(..)
+  , connect
+  , defer
+  , list
+  , onSuperseded
+  , open
+  , openTimeout
+  , readKeys
+  , readRoom
+  , revise
+  ) where
+
+import Prelude
+
+import Data.Either (Either(..))
+import Data.Generic.Rep (class Generic)
+import Data.Show.Generic (genericShow)
+import Domination.Data.RoomRecord (Decision(..), Found, Revision, databaseName, noRevision)
+import Domination.Data.StorageError (BrowserFailure)
+import Effect (Effect)
+import Effect.Aff (Aff, Milliseconds(..))
+import Effect.Aff.Compat (EffectFnAff, fromEffectFnAff)
+
+-- | An open database. Once another page upgrades or deletes the database
+-- | the connection is closed for good, and every operation fails.
+foreign import data Connection :: Type
+
+-- | `Strict` waits until the write is on disk; `Relaxed` leaves that to the
+-- | browser, which is faster and enough to survive a closed or crashed tab.
+data Durability = Strict | Relaxed
+
+-- | `Abandoned`: the decision was not to write, so nothing changed.
+data Outcome = Committed | Abandoned
+
+derive instance eqOutcome :: Eq Outcome
+derive instance genericOutcome :: Generic Outcome _
+instance showOutcome :: Show Outcome where
+  show = genericShow
+
+type Listed = { key :: String, room :: String, size :: Int }
+
+type Failable a = (BrowserFailure -> Either BrowserFailure a) -> (a -> Either BrowserFailure a) -> EffectFnAff (Either BrowserFailure a)
+
+foreign import openImpl :: String -> Number -> Failable Connection
+
+foreign import connectImpl :: String -> Number -> Failable Connection
+
+foreign import reviseImpl
+  :: Connection
+  -> String
+  -> Effect (Array String)
+  -> (Found -> Effect { commit :: Boolean, revision :: Revision })
+  -> { committed :: Outcome, abandoned :: Outcome }
+  -> Failable Outcome
+
+foreign import readImpl :: Connection -> { scopes :: Array String, keys :: Array String } -> Failable Found
+
+foreign import listImpl :: Connection -> Failable (Array Listed)
+
+-- | Runs `listener` when another page takes the database away from this
+-- | connection.
+foreign import onSuperseded :: Connection -> Effect Unit -> Effect Unit
+
+-- | Runs an effect once the code now running has finished, before the
+-- | browser does anything else.
+foreign import defer :: Effect Unit -> Effect Unit
+
+failable :: forall a. Failable a -> Aff (Either BrowserFailure a)
+failable f = fromEffectFnAff $ f Left Right
+
+-- | How long a page waits for the database before going on without it: a
+-- | database that never answers must not keep the game from starting.
+openTimeout :: Milliseconds
+openTimeout = Milliseconds 5000.0
+
+-- | A new connection, creating or upgrading the database as needed.
+open :: Milliseconds -> Aff (Either BrowserFailure Connection)
+open (Milliseconds timeout) = failable $ openImpl databaseName timeout
+
+-- | This page's one connection, opened by whoever asks first.
+connect :: Aff (Either BrowserFailure Connection)
+connect = failable $ connectImpl databaseName timeout
+  where
+    Milliseconds timeout = openTimeout
+
+durabilityName :: Durability -> String
+durabilityName = case _ of
+  Strict -> "strict"
+  Relaxed -> "relaxed"
+
+-- | Reads the records at the keys `keysToRead` gives and every generation,
+-- | then writes what `decide` makes of them, as one transaction that no
+-- | other page's write can interleave with. Both run inside the transaction
+-- | and must not wait for anything.
+revise
+  :: Connection
+  -> Durability
+  -> Effect (Array String)
+  -> (Found -> Effect Decision)
+  -> Aff (Either BrowserFailure Outcome)
+revise connection durability keysToRead decide = failable
+  $ reviseImpl connection (durabilityName durability) keysToRead (map instruction <<< decide)
+      { committed: Committed, abandoned: Abandoned }
+  where
+    instruction = case _ of
+      Commit revision -> { commit: true, revision }
+      Abandon -> { commit: false, revision: noRevision }
+
+-- | One room's records and every generation, as of one moment.
+readRoom :: Connection -> String -> Aff (Either BrowserFailure Found)
+readRoom connection scope = failable $ readImpl connection { scopes: [ scope ], keys: [] }
+
+readKeys :: Connection -> Array String -> Aff (Either BrowserFailure Found)
+readKeys connection keys = failable $ readImpl connection { scopes: [], keys }
+
+-- | Every record's key, room and size.
+list :: Connection -> Aff (Either BrowserFailure (Array Listed))
+list = failable <<< listImpl

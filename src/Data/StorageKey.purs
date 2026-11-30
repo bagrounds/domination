@@ -1,6 +1,7 @@
--- | Every localStorage key Domination writes, as one closed type. Saving,
--- | loading and the Storage panel share these names, so a new key gets its
--- | description where it is added.
+-- | Every storage key Domination writes, as one closed type: room keys in the
+-- | game database, device keys in localStorage. Saving, loading and the
+-- | Storage panel share these names, so a new key gets its description where
+-- | it is added.
 module Domination.Data.StorageKey
   ( DeviceKey(..)
   , KeyDescription
@@ -149,11 +150,10 @@ parseUndoSlot digits = do
 parseDeviceKey :: String -> Maybe DeviceKey
 parseDeviceKey name = find ((_ == name) <<< deviceKeyName) allDeviceKeys
 
--- | Whether a running page keeps this key's value in memory and writes it
--- | back on its next change, so deleting it must reload the page.
+-- | Whether a running page keeps this key's value in memory, so deleting it
+-- | must reload the page: a page holds a copy of every record of its room.
 isHeldInMemory :: StorageKey -> Boolean
 isHeldInMemory = case _ of
-  InRoom _ (UndoStep _) -> false
   InRoom _ _ -> true
   OnDevice key -> isPreference key
 

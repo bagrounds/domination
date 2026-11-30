@@ -57,8 +57,10 @@ import Data.Tuple (Tuple(..), fst)
 import Domination.Data.Wire.Game (_toWire) as Dom
 import Domination.Data.Wire.Play (_toWire) as Play
 import Effect (Effect)
+import Effect.Aff (runAff_)
+import Effect.Class (liftEffect)
 import Effect.Console (log)
-import Effect.Exception (throw)
+import Effect.Exception (throw, throwException)
 import Domination.Data.StackEvaluation (StackExpression(..))
 import Domination.Data.Var (Var(..))
 import Test.QuickCheck (class Testable, Result(..), assertEquals, checkResults, quickCheckPure', randomSeed)
@@ -74,6 +76,8 @@ import Test.Resync (resync_tests)
 import Test.Mailbox (mailbox_tests)
 import Test.Retheme (retheme_tests)
 import Test.Room (room_tests)
+import Test.RoomRecord (room_record_tests)
+import Test.RoomStore (room_store_tests, run_aff_section)
 import Test.Storage (storage_panel_tests)
 import Test.Standings (standings_tests)
 
@@ -116,14 +120,26 @@ main = do
   problem_results <- run_effect_section "Problems" problem_tests
   standings_results <- run_effect_section "End of Game Standings" standings_tests
   storage_results <- run_effect_section "Storage Panel" storage_panel_tests
-  let total_passed = results.passed + simulation_results.passed + play_results.passed + property_results.passed + reaction_results.passed + ai_results.passed + room_results.passed + retheme_results.passed + backoff_results.passed + mailbox_results.passed + clock_results.passed + resync_results.passed + chat_results.passed + bug_form_results.passed + problem_results.passed + standings_results.passed + storage_results.passed
-  let total_failed = results.failed + simulation_results.failed + play_results.failed + property_results.failed + reaction_results.failed + ai_results.failed + room_results.failed + retheme_results.failed + backoff_results.failed + mailbox_results.failed + clock_results.failed + resync_results.failed + chat_results.failed + bug_form_results.failed + problem_results.failed + standings_results.failed + storage_results.failed
-  let total = total_passed + total_failed
+  record_results <- run_effect_section "Room Records" room_record_tests
+  runAff_ (either throwException pure) do
+    database_results <- run_aff_section "Game Database" room_store_tests
+    liftEffect $ report
+      [ results, simulation_results, play_results, property_results, reaction_results, ai_results, room_results
+      , retheme_results, backoff_results, mailbox_results, clock_results, resync_results, chat_results
+      , bug_form_results, problem_results, standings_results, storage_results, record_results, database_results
+      ]
+
+-- | Prints the totals, and fails the run when any test failed.
+report :: Array { passed :: Int, failed :: Int } -> Effect Unit
+report sections = do
   log ""
-  log $ "═══ Results: " <> show total_passed <> "/" <> show total <> " passed ═══"
+  log $ "═══ Results: " <> show total_passed <> "/" <> show (total_passed + total_failed) <> " passed ═══"
   when (total_failed > 0) do
     log $ "FAILURES: " <> show total_failed
     throw $ show total_failed <> " test(s) failed"
+  where
+    total_passed = sum $ _.passed <$> sections
+    total_failed = sum $ _.failed <$> sections
 
 type TestCase = { name :: String, test :: Result }
 
