@@ -21,11 +21,12 @@ import Data.Generic.Rep (class Generic)
 import Data.Maybe (Maybe(..))
 import Data.Show.Generic (genericShow)
 import Data.String as String
-import Domination.Data.StorageError (LoadError(..), SaveError(..), printLoadError, printSaveError)
+import Domination.Data.StorageError (DatabaseFault, Fallback(..), LoadError(..), SaveError(..), printLoadError, printSaveError)
 
 data Problem
   = StorageFull { detail :: String }
   | StorageUnavailable { detail :: String }
+  | GameDatabaseUnavailable DatabaseFault
   | SavedGameUnreadable { detail :: String }
   | UndoHistoryLost { step :: Int }
   | BotStuck { bot :: String, detail :: String }
@@ -40,8 +41,11 @@ derive instance genericProblem :: Generic Problem _
 instance showProblem :: Show Problem where
   show = genericShow
 
+-- | Dismissing a problem silences its kind, so a database that didn't open
+-- | is a kind apart from a save that failed.
 data ProblemKind
   = Storage
+  | GameDatabase
   | SavedGame
   | UndoHistory
   | Bot
@@ -58,12 +62,13 @@ instance showProblemKind :: Show ProblemKind where
   show = genericShow
 
 allProblemKinds :: Array ProblemKind
-allProblemKinds = [ Storage, SavedGame, UndoHistory, Bot, Sending, Receiving, Mailbox, Rooms, Script ]
+allProblemKinds = [ Storage, GameDatabase, SavedGame, UndoHistory, Bot, Sending, Receiving, Mailbox, Rooms, Script ]
 
 problemKind :: Problem -> ProblemKind
 problemKind = case _ of
   StorageFull _ -> Storage
   StorageUnavailable _ -> Storage
+  GameDatabaseUnavailable _ -> GameDatabase
   SavedGameUnreadable _ -> SavedGame
   UndoHistoryLost _ -> UndoHistory
   BotStuck _ -> Bot
@@ -91,6 +96,7 @@ headline :: Problem -> String
 headline = case _ of
   StorageFull _ -> "Domination couldn't save: this browser's storage is full"
   StorageUnavailable _ -> "Domination couldn't use this browser's storage"
+  GameDatabaseUnavailable _ -> "Domination couldn't open its game database"
   SavedGameUnreadable _ -> "Domination couldn't read a saved game"
   UndoHistoryLost _ -> "Undo couldn't go back"
   BotStuck { bot } -> bot <> " couldn't play"
@@ -104,6 +110,8 @@ consequence :: Problem -> String
 consequence = case _ of
   StorageFull _ -> "What you just did wasn't saved, so Undo and reloading the page may not bring it back."
   StorageUnavailable _ -> "Your game may not be saved, so Undo and reloading the page may not bring it back."
+  GameDatabaseUnavailable { fallback: ToLocalStorage } -> "This room is saved in local storage instead, which fills up much sooner."
+  GameDatabaseUnavailable { fallback: ToMemory } -> "It holds the games saved in this browser, so they aren't shown, and nothing you do in this room is saved until it opens. Reload the page to try again."
   SavedGameUnreadable _ -> "That saved game wasn't loaded."
   UndoHistoryLost { step } -> "Saving step " <> show step <> " failed earlier, so Undo can't return to it. The game wasn't changed."
   BotStuck { bot } -> "The game may be stuck waiting for " <> bot <> "."
@@ -118,6 +126,7 @@ message :: Problem -> String
 message = String.take maxMessageLength <<< case _ of
   StorageFull { detail } -> detail
   StorageUnavailable { detail } -> detail
+  GameDatabaseUnavailable { detail } -> "The game database is unavailable: " <> detail
   SavedGameUnreadable { detail } -> detail
   UndoHistoryLost { step } -> "Undo: the save of step " <> show step <> " failed, so it cannot be restored"
   BotStuck { bot, detail } -> "Bot error (" <> bot <> "): " <> detail

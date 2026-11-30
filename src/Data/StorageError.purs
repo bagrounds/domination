@@ -3,10 +3,13 @@
 -- | storage from any other refusal.
 module Domination.Data.StorageError
   ( BrowserFailure
+  , DatabaseFault
+  , Fallback(..)
   , LoadError(..)
   , SaveError(..)
   , SaveFailure
   , describeBrowserFailure
+  , isQuotaFailure
   , maxBrowserErrorLength
   , printLoadError
   , printSaveError
@@ -21,10 +24,25 @@ import Data.Generic.Rep (class Generic)
 import Data.Show.Generic (genericShow)
 import Data.String as String
 
--- | An exception thrown by the Web Storage API, by name and message.
+-- | An exception thrown by a browser storage API, by name and message.
 type BrowserFailure = { name :: String, message :: String }
 
 type SaveFailure = { key :: String, chars :: Int, detail :: String }
+
+-- | Where a page keeps its room when it can't open the game database. A
+-- | browser whose rooms never moved to the database keeps them in
+-- | localStorage, as before there was one. Once they moved, the page keeps
+-- | its room in memory only: the database holds the real room, and anything
+-- | saved to localStorage meanwhile would replace it on the next load.
+data Fallback = ToLocalStorage | ToMemory
+
+derive instance eqFallback :: Eq Fallback
+derive instance genericFallback :: Generic Fallback _
+instance showFallback :: Show Fallback where
+  show = genericShow
+
+-- | Why a page isn't using the game database, and what it does instead.
+type DatabaseFault = { detail :: String, fallback :: Fallback }
 
 -- | `Superseded`: the save was skipped because the Storage panel deleted
 -- | data this page holds; the page must reload rather than write it back.
@@ -53,11 +71,14 @@ instance showLoadError :: Show LoadError where
 quotaErrorNames :: Array String
 quotaErrorNames = [ "QuotaExceededError", "NS_ERROR_DOM_QUOTA_REACHED" ]
 
+isQuotaFailure :: BrowserFailure -> Boolean
+isQuotaFailure { name } = name `elem` quotaErrorNames
+
 saveError :: { key :: String, chars :: Int } -> BrowserFailure -> SaveError
 saveError { key, chars } failure = constructor { key, chars, detail: describeBrowserFailure failure }
   where
     constructor
-      | failure.name `elem` quotaErrorNames = QuotaExceeded
+      | isQuotaFailure failure = QuotaExceeded
       | otherwise = SaveRejected
 
 describeBrowserFailure :: BrowserFailure -> String
@@ -72,11 +93,11 @@ printSaveError :: SaveError -> String
 printSaveError = case _ of
   QuotaExceeded failure -> printSaveFailure failure
   SaveRejected failure -> printSaveFailure failure
-  Superseded { key } -> "Skipped saving to local storage after its data was cleared."
+  Superseded { key } -> "Skipped saving to browser storage after its data was cleared."
     <> " key: '" <> key <> "'"
 
 printSaveFailure :: SaveFailure -> String
-printSaveFailure { key, chars, detail } = "Error saving to local storage."
+printSaveFailure { key, chars, detail } = "Error saving to browser storage."
   <> " key: '" <> key <> "'"
   <> " (" <> show chars <> " chars)"
   <> " error: '" <> String.take maxBrowserErrorLength detail <> "'"
@@ -85,4 +106,4 @@ printLoadError :: LoadError -> String
 printLoadError = case _ of
   Absent { key } -> "Error loading item from storage at key: '" <> key <> "'"
   Unreadable { key, detail } -> "Error reading item from storage at key: '" <> key <> "' error: '" <> detail <> "'"
-  LoadUnavailable { key, detail } -> "Error accessing local storage at key: '" <> key <> "' error: '" <> detail <> "'"
+  LoadUnavailable { key, detail } -> "Error accessing browser storage at key: '" <> key <> "' error: '" <> detail <> "'"

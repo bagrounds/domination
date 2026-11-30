@@ -2,10 +2,11 @@
   "name": "domination-e2e",
   "private": true,
   "type": "module",
-  "description": "Browser tests: chaos tests for room sync, and settings scroll reachability",
+  "description": "Browser tests: chaos tests for room sync, settings scroll reachability, and the move to the game database",
   "scripts": {
     "chaos": "node chaos.js",
-    "settings-scroll": "node settings-scroll.js"
+    "settings-scroll": "node settings-scroll.js",
+    "storage": "node storage.js"
   },
   "dependencies": {
     "playwright-core": "1.64.1",

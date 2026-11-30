@@ -37,6 +37,7 @@ import Domination.Data.Resync (Marks, initialMarks)
 import Domination.Data.Retheme (Proposals)
 import Domination.Data.Room (Room(..))
 import Domination.Data.Chat (Chat, emptyChat)
+import Domination.Data.StorageError (DatabaseFault)
 import Domination.Data.StorageInventory (Discovery, Locator, Removal)
 import Domination.Data.StorageInventory as StorageInventory
 import Message (RemoteMessage)
@@ -121,6 +122,7 @@ type AppState =
   , renameProposals :: Proposals
   , notices :: Notices
   , failedSaves :: FailedSaves
+  , databaseFault :: Maybe DatabaseFault
   , problemLink :: String
   }
 
@@ -280,6 +282,7 @@ newApp =
   , renameProposals: Map.empty
   , notices: noNotices
   , failedSaves: Map.empty
+  , databaseFault: Nothing
   , problemLink: prefilledUrl ""
   }
 

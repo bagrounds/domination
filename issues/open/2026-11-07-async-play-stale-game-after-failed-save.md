@@ -3,7 +3,24 @@
 **Source:** an aggressive `e2e/chaos.js` run after the
 [storage error chat loop](../closed/2026-11-07-browser-crash-storage-error-chat-loop.md) fix
 
-**Status:** Open (reproduced, not fixed)
+**Status:** Open (no longer reproduces with the game database; not yet a model test)
+
+## Update, 2026-11-30 (v0.47.0)
+
+Room state moved from localStorage to the game database
+([IndexedDB migration](../../ai-blog/2026-11-30-indexed-db-migration.md)). A page now
+writes every record the database hasn't confirmed in one transaction
+(`src/Data/Replica.purs`, `send` in `src/Capability/RoomStore.purs`). If the game save
+fails, the game stays unconfirmed and goes out in the same transaction as the next sync
+record, so the database can't hold a sync record newer than its game.
+
+- The command under Evidence converged on all three seeds (100, 101, 102).
+  `--fill-storage-kb` fills localStorage, which no longer holds room state, so that run
+  doesn't exercise a full database.
+- `test/RoomRecord.purs` checks the general property: a write that commits leaves the
+  database equal to the page's copy as it was when the write began.
+- Still missing: the model test in `test/Resync.purs` that the first criterion asks for,
+  and a browser that only has localStorage (no IndexedDB), where the old behaviour remains.
 
 ## Description
 

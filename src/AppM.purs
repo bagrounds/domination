@@ -11,6 +11,7 @@ module Domination.AppM where
 
 import Prelude
 
+import Control.Monad.Reader.Class (class MonadAsk)
 import Control.Monad.Reader.Trans (ReaderT, runReaderT)
 import Domination.Env (Env)
 import Effect.Aff (Aff)
@@ -29,3 +30,4 @@ derive newtype instance bindAppM :: Bind AppM
 derive newtype instance monadAppM :: Monad AppM
 derive newtype instance monadEffectAppM :: MonadEffect AppM
 derive newtype instance monadAffAppM :: MonadAff AppM
+derive newtype instance monadAskAppM :: MonadAsk Env AppM

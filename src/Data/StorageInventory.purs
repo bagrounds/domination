@@ -62,14 +62,17 @@ import Data.String as String
 import Data.String.CodeUnits (fromCharArray, toCharArray)
 import Data.Tuple (Tuple(..), fst, snd)
 import Domination.Data.Room (Room(..), RoomCode, roomCode, unRoomCode)
+import Domination.Data.RoomRecord (databaseName)
 import Data.Either (Either(..), either)
 import Domination.Data.StorageKey (DeviceKey(..), KeyDescription, StorageKey(..), describe, isHeldInMemory, parseKey)
 
 data WebStorage = Local | Session
 
 -- | Exactly what an area needs to find an entry again and delete it.
+-- | `DatabaseRecord` is one record of the game database, by its key.
 data Locator
   = WebStorageKey WebStorage String
+  | DatabaseRecord String
   | Database { name :: String, version :: Int }
   | Cache String
   | Registration { scope :: String, script :: String }
@@ -80,7 +83,8 @@ data Locator
 type Entry = { locator :: Locator, size :: Maybe Int }
 
 data Area
-  = LocalStorage
+  = GameDatabase
+  | LocalStorage
   | SessionStorage
   | IndexedDb
   | CacheStorage
@@ -92,9 +96,12 @@ data Measure = Characters | Bytes
 
 data Freshness = Current | Stale
 
+-- | `EveryRoom` is the game database itself, which holds every room's
+-- | records.
 data Owner
   = Known StorageKey
   | RoomData RoomCode String
+  | EveryRoom
   | AppShell Freshness
   | Unrecognized
 
@@ -207,12 +214,13 @@ instance monoidSummary :: Monoid Summary where
   mempty = Summary { entries: 0, size: 0, unknownSizes: 0 }
 
 allAreas :: Array Area
-allAreas = [ LocalStorage, SessionStorage, IndexedDb, CacheStorage, ServiceWorkers, OriginFiles, Cookies ]
+allAreas = [ GameDatabase, LocalStorage, SessionStorage, IndexedDb, CacheStorage, ServiceWorkers, OriginFiles, Cookies ]
 
 areaOf :: Locator -> Area
 areaOf = case _ of
   WebStorageKey Local _ -> LocalStorage
   WebStorageKey Session _ -> SessionStorage
+  DatabaseRecord _ -> GameDatabase
   Database _ -> IndexedDb
   Cache _ -> CacheStorage
   Registration _ -> ServiceWorkers
@@ -221,6 +229,7 @@ areaOf = case _ of
 
 areaName :: Area -> String
 areaName = case _ of
+  GameDatabase -> "game database"
   LocalStorage -> "local storage"
   SessionStorage -> "session storage"
   IndexedDb -> "IndexedDB"
@@ -231,6 +240,7 @@ areaName = case _ of
 
 measureOf :: Area -> Measure
 measureOf = case _ of
+  GameDatabase -> Characters
   LocalStorage -> Characters
   SessionStorage -> Characters
   Cookies -> Characters
@@ -239,6 +249,8 @@ measureOf = case _ of
 classify :: Context -> Locator -> Owner
 classify context = case _ of
   WebStorageKey Local name -> maybe (roomData name) Known $ parseKey name
+  DatabaseRecord name -> maybe (roomData name) Known $ parseKey name
+  Database { name } | name == databaseName -> EveryRoom
   Cache name | isVersionName name -> AppShell $ if name == context.version then Current else Stale
   Registration { scope } | scope == context.scope -> AppShell Current
   _ -> Unrecognized
@@ -272,8 +284,10 @@ groupOf context { locator, owner } = case owner of
   Known (OnDevice SyncJournal) -> Diagnostics
   Known (OnDevice _) -> Preferences
   AppShell _ -> AppFiles
+  EveryRoom -> OtherArea $ areaOf locator
   Unrecognized -> case areaOf locator of
     LocalStorage -> NotRecognized
+    GameDatabase -> NotRecognized
     area -> OtherArea area
 
 roomGroup :: Context -> Room -> Group
@@ -348,13 +362,14 @@ isAppShell = case _ of
 removalPlan :: Context -> Array Item -> Selection -> Plan
 removalPlan context items selection =
   { items: chosen
-  , advancesGeneration: not $ null heldKeys
-  , reloadsThisPage: selection == ReinstallAppFiles || any (heldHere context) heldKeys
-  , touchesRoomSync: any (isRoomSync context) chosen
+  , advancesGeneration: wholeDatabase || not (null heldKeys)
+  , reloadsThisPage: wholeDatabase || selection == ReinstallAppFiles || any (heldHere context) heldKeys
+  , touchesRoomSync: wholeDatabase || any (isRoomSync context) chosen
   }
   where
     chosen = filter (selects context selection) items
     heldKeys = Array.mapMaybe heldKey chosen
+    wholeDatabase = any ((_ == EveryRoom) <<< _.owner) chosen
 
 selects :: Context -> Selection -> Item -> Boolean
 selects context = case _ of
@@ -400,6 +415,7 @@ unavailableAreas = Array.mapMaybe unavailable <<< _.areas
 locatorName :: Locator -> String
 locatorName = case _ of
   WebStorageKey _ name -> name
+  DatabaseRecord name -> name
   Database { name, version } -> name <> " (version " <> show version <> ")"
   Cache name -> name
   Registration { scope } -> scope
@@ -408,7 +424,11 @@ locatorName = case _ of
 
 describeItem :: Item -> KeyDescription
 describeItem { locator, owner } = case owner of
-  Known key -> describe key
+  Known key -> whereKept $ describe key
+  EveryRoom ->
+    { label: "Game database"
+    , consequence: "Every room saved in this browser is gone: its game, undo history and chat."
+    }
   RoomData _ name ->
     { label: name
     , consequence: "This version of Domination doesn't use it; a newer or older version may have saved it here."
@@ -429,6 +449,12 @@ describeItem { locator, owner } = case owner of
     appShellLabel freshness = case locator of
       Registration _ -> "Service worker"
       _ -> "App files " <> locatorName locator <> " (" <> freshness <> ")"
+    -- Room state belongs in the game database; a copy in localStorage is
+    -- waiting to be moved there, or the database is unavailable.
+    whereKept description = case locator, owner of
+      WebStorageKey Local _, Known (InRoom _ _) ->
+        description { label = description.label <> " (in local storage)" }
+      _, _ -> description
 
 groupLabel :: Group -> String
 groupLabel = case _ of

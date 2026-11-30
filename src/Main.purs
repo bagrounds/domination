@@ -41,12 +41,13 @@ import Domination.Capability.StorageInspector as StorageInspector
 import Domination.Capability.Broadcast (class Broadcast, broadcast, maybeCreateBroadcaster, reopen)
 import Domination.Capability.Broadcast.WebSocket (WebSocketBroadcaster)
 import Domination.Capability.Clock (class Clock, now)
-import Domination.Capability.Dom (class Dom, locationHash, pageBaseUrl, reload, setLocationHash, window)
+import Domination.Capability.Dom (class Dom, locationHash, pageBaseUrl, reload, runDomM, setLocationHash, window)
 import Domination.Capability.GenUuid (class GenUuid, genUuid)
 import Domination.Capability.Log (class Log, error, log)
 import Domination.Capability.Mailbox (class Mailbox, isDocumentVisible, requestMailbox, wallClock)
 import Domination.Capability.Random (class Random, randomElement, randomIntBetween, shuffle)
-import Domination.Capability.Storage (class Storage, load, save)
+import Domination.Capability.RoomStore (RoomStore)
+import Domination.Capability.Storage (class Storage, databaseFault, lateFailures, load, openRoomStore, save)
 import Domination.Capability.Timer (class Timer, createTimer)
 import Domination.Capability.WireCodec (class WireCodec, readWire, writeWire)
 import Domination.Data.Backoff as Backoff
@@ -57,7 +58,7 @@ import Domination.Data.Game (Game)
 import Domination.Data.LogicalClock (Verdict(..), judge, savedBeforeVersions, senderVersion, tick, versionSender)
 import Domination.Data.Notices (dismiss, notice, showing, summary)
 import Domination.Data.Problem (Problem(..), headline, consequence, loadProblem, message, saveProblem)
-import Domination.Data.StorageError (LoadError, SaveError, printLoadError)
+import Domination.Data.StorageError (DatabaseFault, Fallback(..), LoadError, SaveError, printLoadError)
 import Domination.Data.StorageInventory (Locator(..), WebStorage(..), discoveredEntries, item, removalPlan, storageSummary)
 import Domination.Data.StorageKey (DeviceKey(..), RoomKey(..), StorageKey(..), undoStep)
 import Domination.Data.Undo (UndoOutcome(..), recordSaveAttempt, undoOutcome)
@@ -134,12 +135,14 @@ main = launchAff_ $ do
   liftEffect $ DebugLog.install ClearGeneration.isCurrent
   liftEffect $ FFI.registerServiceWorker
   audioContext <- liftEffect $ runAudioM newAudioContext
+  -- The room is read here, before the game starts, so no later load waits.
+  roomStore <- openRoomStore =<< liftEffect (roomFromHash <$> runDomM locationHash)
   HA.awaitLoad
   body <- HA.awaitBody
-  void $ runUI (root audioContext) unit body
+  void $ runUI (root roomStore audioContext) unit body
 
-root :: forall s query o. AudioContext -> Component query o s Aff
-root audioContext = H.hoist (runAppM env) (component audioContext)
+root :: forall s query o. RoomStore -> AudioContext -> Component query o s Aff
+root roomStore audioContext = H.hoist (runAppM $ env roomStore) (component audioContext)
 
 component
   :: forall m s query o
@@ -338,6 +341,7 @@ handleAction audioContext = case _ of
         (EventType DebugLog.problemEvent)
         problemTarget
         \event -> Just $ ProblemOccurred $ Unexpected { detail: FFI.detail event }
+    void $ H.subscribe <<< map SaveFailed =<< lateFailures
     eUuid <- load (OnDevice PlayerId)
     uuid <- case eUuid of
       Left e -> do
@@ -365,6 +369,9 @@ handleAction audioContext = case _ of
     H.modify_ $ (_room .~ room)
       >>> (_roomNotice .~ either Just (const Nothing) eRoom)
       >>> (_inviteBaseUrl .~ inviteBaseUrl)
+    fault <- databaseFault
+    H.modify_ _ { databaseFault = fault }
+    traverse_ (reportProblem <<< GameDatabaseUnavailable) fault
 
     eKingdom <- load (OnDevice Kingdom)
     kingdom <- case eKingdom of
@@ -600,6 +607,8 @@ handleAction audioContext = case _ of
     if not current then reload
     else when (showMenu && settingsTab == StorageTab) refreshStorage
 
+  SaveFailed saveError -> reportSaveFailure $ Left saveError
+
   AskToRemove selection -> modifyStoragePanel _ { confirming = Just selection, outcomes = [] }
 
   CancelRemoval -> modifyStoragePanel _ { confirming = Nothing }
@@ -621,13 +630,13 @@ handleAction audioContext = case _ of
         refreshStorage
 
   ShowStoredValue locator -> do
-    value <- liftEffect $ StorageInspector.readValue locator
+    value <- liftAff $ StorageInspector.readValue locator
     modifyStoragePanel _ { shown = Just { locator, text: maybe "(gone)" (String.take shownValueLength) value } }
 
   HideStoredValue -> modifyStoragePanel _ { shown = Nothing }
 
   CopyStoredValue locator ->
-    liftEffect $ StorageInspector.readValue locator >>= traverse_ FFI.copyToClipboard
+    liftAff (StorageInspector.readValue locator) >>= traverse_ (liftEffect <<< FFI.copyToClipboard)
 
   CreateRoom -> generateRoomCode >>= maybe
     (reportProblem RoomNotCreated)
@@ -1138,7 +1147,7 @@ handleAction audioContext = case _ of
           liftAff $ Aff.delay wait
           handleAction audioContext MailboxRetryDue
     refreshDebugReport = do
-      report <- liftEffect <<< DebugLog.currentReport <<< pure =<< liftEffect <<< storageFact =<< H.gets _.room
+      report <- liftEffect <<< DebugLog.currentReport =<< liftEffect <<< storageFacts =<< H.get
       let debugReport = { text: DebugLog.renderReport report, bugFormUrl: BugForm.bugFormUrl report }
       H.modify_ $ _debugReport .~ debugReport
       pure debugReport
@@ -1184,16 +1193,24 @@ showProblem
   . MonadEffect m
   => HalogenM AppState AppAction (ChildComponents t1 r o1 q1) output m Unit
 showProblem = H.gets (showing <<< _.notices) >>= traverse_ \{ problem } -> do
-  report <- liftEffect <<< DebugLog.currentReport <<< pure =<< liftEffect <<< storageFact =<< H.gets _.room
+  report <- liftEffect <<< DebugLog.currentReport =<< liftEffect <<< storageFacts =<< H.get
   H.modify_ _ { problemLink = BugForm.problemFormUrl problem report }
   H.getHTMLElementRef dismissProblemRef >>= traverse_ (liftEffect <<< HTMLElement.focus)
 
--- | The bug report's one line about storage: sizes by category only.
-storageFact :: Room -> Effect DebugLog.Fact
-storageFact room = do
+-- | The bug report's lines about storage: localStorage's sizes by category
+-- | only, and whether room state is in the game database.
+storageFacts :: forall r. { room :: Room, databaseFault :: Maybe DatabaseFault | r } -> Effect (Array DebugLog.Fact)
+storageFacts { room, databaseFault: fault } = do
   scope <- StorageInspector.serviceWorkerScope
   entries <- StorageInspector.localStorageEntries
-  pure { label: "Storage", value: storageSummary (Storage.context room scope) entries }
+  pure
+    [ { label: "Storage", value: storageSummary (Storage.context room scope) entries }
+    , { label: "Game database", value: maybe "in use" unavailable fault }
+    ]
+  where
+    unavailable { detail, fallback } = "unavailable (" <> detail <> "); " <> case fallback of
+      ToLocalStorage -> "rooms are kept in local storage"
+      ToMemory -> "this page's room is not saved"
 
 -- | How much of a stored value Show displays; Copy copies all of it.
 shownValueLength :: Int

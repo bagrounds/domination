@@ -1,6 +1,7 @@
--- | Every localStorage key Domination writes, as one closed type. Saving,
--- | loading and the Storage panel share these names, so a new key gets its
--- | description where it is added.
+-- | Every storage key Domination writes, as one closed type: room keys in the
+-- | game database, device keys in localStorage. Saving, loading and the
+-- | Storage panel share these names, so a new key gets its description where
+-- | it is added.
 module Domination.Data.StorageKey
   ( DeviceKey(..)
   , KeyDescription
@@ -51,6 +52,7 @@ data DeviceKey
   | SyncJournal
   | LegacyRelaySeed
   | ClearGeneration
+  | RoomsInDatabase
 
 data StorageKey = InRoom Room RoomKey | OnDevice DeviceKey
 
@@ -79,7 +81,7 @@ allDeviceKeys :: Array DeviceKey
 allDeviceKeys =
   [ PlayerId, Username, Kingdom, PlayerIndex, PlayerCount, BotStrategies, BotDelay
   , ServerUrl, MailboxUrl, RenameProposals, ConsoleLog, SyncJournal, LegacyRelaySeed
-  , ClearGeneration
+  , ClearGeneration, RoomsInDatabase
   ]
 
 undoPrefix :: String
@@ -112,6 +114,7 @@ deviceKeyName = case _ of
   SyncJournal -> syncJournalKey
   LegacyRelaySeed -> "seed"
   ClearGeneration -> generationKey
+  RoomsInDatabase -> "rooms_in_database"
 
 printKey :: StorageKey -> String
 printKey = case _ of
@@ -149,11 +152,10 @@ parseUndoSlot digits = do
 parseDeviceKey :: String -> Maybe DeviceKey
 parseDeviceKey name = find ((_ == name) <<< deviceKeyName) allDeviceKeys
 
--- | Whether a running page keeps this key's value in memory and writes it
--- | back on its next change, so deleting it must reload the page.
+-- | Whether a running page keeps this key's value in memory, so deleting it
+-- | must reload the page: a page holds a copy of every record of its room.
 isHeldInMemory :: StorageKey -> Boolean
 isHeldInMemory = case _ of
-  InRoom _ (UndoStep _) -> false
   InRoom _ _ -> true
   OnDevice key -> isPreference key
 
@@ -163,6 +165,7 @@ isPreference = case _ of
   SyncJournal -> false
   LegacyRelaySeed -> false
   ClearGeneration -> false
+  RoomsInDatabase -> false
   _ -> true
 
 describe :: StorageKey -> KeyDescription
@@ -250,4 +253,8 @@ describeDeviceKey = case _ of
   ClearGeneration ->
     { label: "Clear counter"
     , consequence: "Kept, so deleted data stays deleted in every open tab."
+    }
+  RoomsInDatabase ->
+    { label: "Rooms are in the game database"
+    , consequence: "It is set again the next time the game database opens. Until then, a page that can't open the database saves its room in local storage."
     }

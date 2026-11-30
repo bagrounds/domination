@@ -21,6 +21,7 @@ const syncPrefixes = [
   'Resync:',
   'Relay',
   'Sync:',
+  'Storage:',
   'Initialize completed',
   'WebSocket FFI:  WebSocket',
   'WebSocket FFI:  reconnecting',
