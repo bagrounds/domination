@@ -66,23 +66,24 @@ These tables follow one blank bot, whose plays all start equally likely, over th
 
 ### 🎓 What a new bot starts with
 
-- 🏋️ Four blank bots each played 400 practice games against Big Money, half from each seat, learning as they went. Each was then played 100 more games without learning.
-- 📊 Those 100 games went very differently: the four won 0, 2, 10 and 23 of them, scoring 30, 44, 54 and 58 points on average. A blank bot averaged under 5 over its first 25 games.
-- 🥇 The bot ships with the weights of the best of the four. It still loses most games to Big Money, but it plays a recognisable game: it has learned to avoid Curses, to prefer costly cards, points and treasure, and to spend what it has.
-- 📦 The weights are in [`Learning/Pretrained.purs`](https://github.com/bagrounds/domination/blob/ac63f7e029660ed6c6e2d7974fcfe9a99b320f3b/src/Data/AI/Learning/Pretrained.purs), about 190 named numbers. `npx spago run --main Test.LearningBotTraining` practises on from them and prints the module afresh.
-- ⚠️ The spread between runs is the main finding here. Which run a bot comes from matters more than how long it practised, so a single practice run says little.
+- 🏋️ **First round.** Four blank bots each played 400 practice games against Big Money, half from each seat, learning as they went. Each was then played 100 more games without learning. They won 0, 2, 10 and 23 of those, scoring 30, 44, 54 and 58 points on average. A blank bot averaged under 5 over its first 25 games.
+- 🔁 **Second round.** Three bots started from the best of the four and practised 400 more games each. Without learning they then won 40, 43 and 1 of 100.
+- 🥇 **The bot ships with the weights that won 43 of 100,** scoring 60 on average. That is one trial of 100 games, so the true figure could be several points either way.
+- 💰 **It plays much like Big Money.** It avoids Curses, prefers costly cards, points and treasure, spends what it has, and has learned to mostly leave action cards alone. Learning to use them is what its games on a device are for.
+- ⚠️ **Practice can make a bot worse.** One of the three second-round bots fell from 23 wins to 1. The same can happen to a bot learning on a device. Reset learning returns it to the starting weights.
+- 📦 The weights are in [`Learning/Pretrained.purs`](https://github.com/bagrounds/domination/blob/7473303e972dcc2fc17497661d269e5922ae1006/src/Data/AI/Learning/Pretrained.purs), about 190 named numbers. `npx spago run --main Test.LearningBotTraining` practises on from them and prints the module afresh.
 
 ## 🧱 How It Is Built
 
 | Part | What it does |
 | --- | --- |
-| [`Learning/Features.purs`](https://github.com/bagrounds/domination/blob/ac63f7e029660ed6c6e2d7974fcfe9a99b320f3b/src/Data/AI/Learning/Features.purs) | Describes a play as named numbers. No feature names a card. |
-| [`Learning/Vector.purs`](https://github.com/bagrounds/domination/blob/ac63f7e029660ed6c6e2d7974fcfe9a99b320f3b/src/Data/AI/Learning/Vector.purs) | Sparse vectors over feature names: features and weights. |
-| [`Learning.purs`](https://github.com/bagrounds/domination/blob/ac63f7e029660ed6c6e2d7974fcfe9a99b320f3b/src/Data/AI/Learning.purs) | The model, the softmax policy, the reward and the game-end update. |
-| [`Learning/Episode.purs`](https://github.com/bagrounds/domination/blob/ac63f7e029660ed6c6e2d7974fcfe9a99b320f3b/src/Data/AI/Learning/Episode.purs) | Decides whether this page saw enough of a game to learn from it. |
-| [`AI.purs`](https://github.com/bagrounds/domination/blob/ac63f7e029660ed6c6e2d7974fcfe9a99b320f3b/src/Data/AI.purs) | Offers the Learning Bot every candidate, keeps the legal ones, samples one. |
-| [`UI/Domination.purs`](https://github.com/bagrounds/domination/blob/ac63f7e029660ed6c6e2d7974fcfe9a99b320f3b/src/UI/Domination.purs) | Records committed bot plays and hands over one lesson per game. |
-| [`Main.purs`](https://github.com/bagrounds/domination/blob/ac63f7e029660ed6c6e2d7974fcfe9a99b320f3b/src/Main.purs) and [`Settings.purs`](https://github.com/bagrounds/domination/blob/ac63f7e029660ed6c6e2d7974fcfe9a99b320f3b/src/UI/Settings.purs) | Load, save and reset the model; show the count. |
+| [`Learning/Features.purs`](https://github.com/bagrounds/domination/blob/7473303e972dcc2fc17497661d269e5922ae1006/src/Data/AI/Learning/Features.purs) | Describes a play as named numbers. No feature names a card. |
+| [`Learning/Vector.purs`](https://github.com/bagrounds/domination/blob/7473303e972dcc2fc17497661d269e5922ae1006/src/Data/AI/Learning/Vector.purs) | Sparse vectors over feature names: features and weights. |
+| [`Learning.purs`](https://github.com/bagrounds/domination/blob/7473303e972dcc2fc17497661d269e5922ae1006/src/Data/AI/Learning.purs) | The model, the softmax policy, the reward and the game-end update. |
+| [`Learning/Episode.purs`](https://github.com/bagrounds/domination/blob/7473303e972dcc2fc17497661d269e5922ae1006/src/Data/AI/Learning/Episode.purs) | Decides whether this page saw enough of a game to learn from it. |
+| [`AI.purs`](https://github.com/bagrounds/domination/blob/7473303e972dcc2fc17497661d269e5922ae1006/src/Data/AI.purs) | Offers the Learning Bot every candidate, keeps the legal ones, samples one. |
+| [`UI/Domination.purs`](https://github.com/bagrounds/domination/blob/7473303e972dcc2fc17497661d269e5922ae1006/src/UI/Domination.purs) | Records committed bot plays and hands over one lesson per game. |
+| [`Main.purs`](https://github.com/bagrounds/domination/blob/7473303e972dcc2fc17497661d269e5922ae1006/src/Main.purs) and [`Settings.purs`](https://github.com/bagrounds/domination/blob/7473303e972dcc2fc17497661d269e5922ae1006/src/UI/Settings.purs) | Load, save and reset the model; show the count. |
 
 🧮 A card is described by its cost, treasure, points, the cards, actions and buys it gives, its types, and a summary of what its special effect does to its player or to the others (draws, cash, gains, junk, trashes, discards). A card added later shares the weights of cards that work like it. An effect the summary has no word for is still invisible to the bot.
 
@@ -102,7 +103,7 @@ These tables follow one blank bot, whose plays all start equally likely, over th
 - 🧮 The design subtracted a running average reward. The bot now also tracks how far its rewards usually fall from that average, and divides by it. A bot whose games all end about the same still gets a full-sized step from the ones that went slightly better.
 - 🥇 The first game only tells the model what to expect. It counts as a game learned but changes no weight.
 - 🧱 One game counts for at most 1.5 typical games, moves no weight by more than 1, and every weight stays within ±8.
-- 🧪 The limit of 1 per game was the first of the next steps this post used to list. In one experimental run it reached 56% wins against Big Money over games 176 to 200, always from the first seat; in another, a limit of 0.5 had no wins by game 200. The practice runs above, which use it from both seats, did less well.
+- 🧪 The limit of 1 per game was the first of the next steps this post used to list. In one experimental run it reached 56% wins against Big Money over games 176 to 200, always from the first seat; in another, a limit of 0.5 had no wins by game 200. The first-round practice runs above use it from both seats.
 
 ### 🏷️ Weights are keyed by feature name
 
@@ -141,7 +142,7 @@ These tables follow one blank bot, whose plays all start equally likely, over th
 ## 🧪 How It Was Checked
 
 - ✅ **The whole suite passes, 716 of 716.** 68 of those are Learning Bot tests, most of them properties: vector laws, the policy's probabilities, the direction and size of a learning step, features unchanged by renaming a card, every decision family told apart, the rules for following a game (undo included), the one-bot roster rule, the saved model, and whole games against Big Money and Random with every play checked as legal.
-- 🌐 **A browser test**, `cd e2e && npm run learning-bot`, plays games against the bot in Chrome. It checks what the game-over screen, the game log and Settings say after whole games, after a reload, after a game interrupted by a reload, and after a game with an undo; then a cancelled and a confirmed reset, and games with action cards and card choices. All its checks pass on this version.
+- 🌐 **A browser test**, `cd e2e && npm run learning-bot`, plays games against the bot in Chrome. It checks what the game-over screen, the game log and Settings say after whole games, after a reload, after a game interrupted by a reload, and after a game with an undo; then a cancelled and a confirmed reset, and games with action cards and card choices. All 29 of its checks pass on this version, one of them that the game-over line is on screen and not hidden behind the game log, which is where my first attempt put it.
 - 🐛 **Found along the way, and fixed:** a stack overflow in the test harness when a game ran very long, a saved model that read back with a smaller spread than it was saved with, an episode rule that dropped a decision when a game's first state was shown twice, and a sample of card selections that could leave out selecting nothing.
 
 ### ⚠️ Two things I could not explain
@@ -156,12 +157,12 @@ These tables follow one blank bot, whose plays all start equally likely, over th
 - ↩️ An Undo no longer costs the game.
 - 🎓 A new bot starts from practised weights, and Reset learning returns to them.
 - 🪜 No one game moves any weight by more than 1.
-- 📝 Left for later, with an issue: [keep learning from a game across a page reload](https://github.com/bagrounds/domination/blob/ac63f7e029660ed6c6e2d7974fcfe9a99b320f3b/issues/open/2026-12-03-learning-bot-learn-across-reload.md). Phones reload background tabs on their own, so this is the common cause that is left.
+- 📝 Left for later, with an issue: [keep learning from a game across a page reload](https://github.com/bagrounds/domination/blob/7473303e972dcc2fc17497661d269e5922ae1006/issues/open/2026-12-03-learning-bot-learn-across-reload.md). Phones reload background tabs on their own, so this is the common cause that is left.
 
 ## 🔭 Next Steps
 
 1. 🔄 **Keep learning across a page reload**, as in the issue above.
-2. 🏋️ **Practise better.** The four practice runs ended far apart. Averaging several runs, practising against more than one opponent, or keeping the best weights seen during a run would make the starting bot both stronger and less a matter of luck.
+2. 🏋️ **Practise better, and guard against getting worse.** Practice runs ended far apart, and one made a good bot bad. Averaging several runs, practising against more than one opponent, and keeping the best weights seen so far would make the starting bot stronger and less a matter of luck, and the same safeguard would protect a bot learning on a device.
 3. 🎚️ **Show more than a count.** The strongest few weights, in words, would let a player see what the bot has come to prefer.
 4. 🧠 **Credit decisions better.** Every decision in a game gets the same credit. Per-turn signals, or learning a value for states, would cut the noise.
 5. 🗣️ **Give effects more words.** Conditions, card filters and stack expressions are summarised crudely.

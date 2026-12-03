@@ -27,7 +27,7 @@ or preview the latest push at [bagrounds.github.io/domination](https://bagrounds
 * Play alone, or with as many friends as you can find
 * Private games: create a game in Settings → Game and share the invite link (`#room=<code>`)
 * In game chat and game log
-* Bots (Settings → Bots): Big Money, Random, and a Learning Bot that learns on your device from every game it plays from start to finish
+* Bots (Settings → Bots): Big Money, Random, and a Learning Bot that learns on your device from every game it plays from start to finish, and says at the end of each game whether it did
 * Asynchronous play in game rooms: moves are kept in a free room mailbox (a Cloudflare Worker, `mailbox/`), so players who were offline catch up when they come back. Without a mailbox (the global room), games are versioned, so a device that comes back with an old game catches up instead of rewinding the others. Visible pages poll the mailbox and replace sockets that went silent, so a phone that slept catches up; a TLA+ model in `tla/` checks the sync algorithm (`tla/check`), and `e2e/` runs browser chaos tests against local servers ([design](docs/2026-11-03-async-play-design.md), [Cloudflare setup](docs/2026-11-03-async-play-cloudflare-setup.md))
 * Re-theming form: propose new names for cards, card text and game terms in Settings → Rename, then copy the mapping to share it
 * Bug reports: Settings → Debug opens this repository's GitHub bug form with the diagnostics filled in (the newest lines that fit in a link), or copies the full report
@@ -138,9 +138,15 @@ cd e2e && npm ci
 npm run learning-bot
 ```
 
-Watch the Learning Bot learn over a few hundred games against Big Money and Random (takes several minutes):
+Watch a blank Learning Bot learn over a few hundred games against Big Money and Random (takes several minutes):
 ```sh
 npx spago run --main Test.LearningBotBenchmark
+```
+
+Have the Learning Bot practise on from the weights it ships with, and print `src/Data/AI/Learning/Pretrained.purs` afresh
+(takes several minutes; runs differ a lot, so compare several before keeping one):
+```sh
+npx spago run --main Test.LearningBotTraining
 ```
 
 Model-check the sync algorithm with TLA+ (needs Java 11+):

@@ -1,6 +1,6 @@
 -- | How the Learning Bot's play changes as it learns from game after game:
 -- | `npx spago run --main Test.LearningBotBenchmark`. Each line is the next
--- | 25 games of one untrained bot. It takes several minutes.
+-- | 25 games of one bot that starts out blank. It takes several minutes.
 module Test.LearningBotBenchmark (main) where
 
 import Prelude
@@ -10,7 +10,7 @@ import Data.Array as Array
 import Data.Either (Either(..))
 import Data.Foldable (foldM, sum)
 import Data.Int (toNumber)
-import Domination.Data.AI.Learning (Model, Outcome(..), Verdict, gamesLearned, initialModel)
+import Domination.Data.AI.Learning (Model, Outcome(..), Verdict, blankModel, gamesLearned)
 import Domination.Data.AI.Strategy (Strategy(..), botName)
 import Effect (Effect)
 import Effect.Console (log)
@@ -27,7 +27,7 @@ gamesPerLine = 25
 benchmark :: Strategy -> Int -> Effect Unit
 benchmark opponent games = do
   log $ botName Learning <> " against " <> botName opponent
-  void $ foldM (const <<< nextGames opponent) initialModel $ 1 .. (games / gamesPerLine)
+  void $ foldM (const <<< nextGames opponent) blankModel $ 1 .. (games / gamesPerLine)
 
 nextGames :: Strategy -> Model -> Effect Model
 nextGames opponent model = train [ Learning, opponent ] gamesPerLine model >>= case _ of
