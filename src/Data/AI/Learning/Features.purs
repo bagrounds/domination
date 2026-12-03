@@ -228,12 +228,19 @@ stackEntries = case _ of
     scaled 0.5 $ foldMap stackEntries $ following <> otherwise
   _ -> []
 
+-- | Where the cards a stack expression has chosen go next, whichever of
+-- | its branches is taken.
 stackMovement :: Array StackExpression -> String
-stackMovement = fromMaybe "moves" <<< Array.findMap case _ of
-  StackTrash -> Just "trashes"
-  StackDiscard -> Just "discards"
-  StackMoveCards { to } -> Just $ movement to
-  _ -> Nothing
+stackMovement = fromMaybe "moves" <<< Array.findMap destination <<< (_ >>= steps)
+  where
+    steps = case _ of
+      StackIf { following, otherwise } -> (following <> otherwise) >>= steps
+      step -> [ step ]
+    destination = case _ of
+      StackTrash -> Just "trashes"
+      StackDiscard -> Just "discards"
+      StackMoveCards { to } -> Just $ movement to
+      _ -> Nothing
 
 movement :: Pile -> String
 movement = case _ of

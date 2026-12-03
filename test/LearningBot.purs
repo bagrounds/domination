@@ -23,8 +23,9 @@ import Data.Foldable (all, and, any, fold, foldM, foldl, sum)
 import Data.Int (toNumber)
 import Data.Lens.Setter (over)
 import Data.List (List(..), (:))
-import Data.Maybe (Maybe(..), fromMaybe, isNothing, maybe)
+import Data.Maybe (Maybe(..), fromMaybe, isJust, isNothing, maybe)
 import Data.Number (abs, isFinite)
+import Data.String as String
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
 import Data.Unfoldable (replicateA)
@@ -443,6 +444,15 @@ feature_tests =
         , Tuple "trash to gain" $ special_choice Cards.remodel
         ]
     }
+  , { name: "Features: cards a choice moves are described by where they go"
+    , test: all_success <$> traverse moves_cards
+        [ { label: "trash up to four", choice: Cards.chapelChoice, movement: "move.trashes." }
+        , { label: "discard down to three", choice: Cards.discardDownTo3, movement: "move.discards." }
+        , { label: "put a card on the deck", choice: put_on_deck, movement: "move.returns." }
+        , { label: "discard any number", choice: special_choice Cards.cellar, movement: "move.discards." }
+        , { label: "trash to gain", choice: special_choice Cards.remodel, movement: "move.trashes." }
+        ]
+    }
   , { name: "Features: a play by a seat nobody holds has no features"
     , test: pure $ assertEquals (features buying $ EndPhase { playerIndex: 9 }) mempty
     }
@@ -461,6 +471,17 @@ resolutions_told_apart :: Tuple String Choice -> Effect Result
 resolutions_told_apart (Tuple label choice) =
   quietly (AI.choiceResolutions Learning 0 choosing choice) <#> \resolutions ->
     told_apart label choosing $ (\resolved -> ResolveChoice { playerIndex: 0, choice: resolved }) <$> resolutions
+
+-- | Every resolution that selects cards names the movement, and nothing else.
+moves_cards :: { label :: String, choice :: Choice, movement :: String } -> Effect Result
+moves_cards { label, choice, movement } =
+  quietly (AI.choiceResolutions Learning 0 choosing choice) <#> \resolutions ->
+    let
+      named = resolutions >>= \resolved ->
+        dimensions $ features choosing $ ResolveChoice { playerIndex: 0, choice: resolved }
+    in
+      (not (Array.null named) && all (String.stripPrefix (String.Pattern movement) >>> isJust) named)
+        <?> label <> ": " <> show (Array.nub named)
 
 special_choice :: Card.CardSpec -> Choice
 special_choice spec = maybe Cards.emptyChoice (\{ command: Card.Choose choice } -> choice) (Card._card spec).special
