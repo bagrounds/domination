@@ -59,8 +59,10 @@ const chooseKingdom = async (page, cards) => {
   for (const card of cards) await page.click(`.kingdom button[aria-label="${card}"]`)
 }
 
-const weightsOf = (model, decision) =>
-  Object.keys(model.weights).filter(name => name.startsWith(`${decision}.`))
+// The weights for one kind of decision that differ between two models.
+const changedWeights = (decision, before, after) =>
+  Object.keys(after.weights).filter(name =>
+    name.startsWith(`${decision}.`) && after.weights[name] !== before.weights[name])
 
 const seatLearningBot = async page => {
   await openSettings(page, 'Bots')
@@ -128,7 +130,7 @@ const main = async () => {
     await page.goto(`${servers.site.url}/assets/index.html`)
     await page.waitForSelector('.settings-button')
 
-    check('an untrained Learning Bot has learned no games', await gamesLearned(page) === 0)
+    check('a new Learning Bot has learned no games', await gamesLearned(page) === 0)
 
     await chooseKingdom(page, quickKingdom)
     await seatLearningBot(page)
@@ -204,9 +206,10 @@ const main = async () => {
     const versed = await savedModel(page)
     check('games with action cards are learned too', versed.gamesLearned === 4)
     for (const decision of ['play', 'buy', 'endActions', 'move', 'choose']) {
-      check(`the bot learned from its "${decision}" decisions`, weightsOf(versed, decision).length > 0,
-        weightsOf(versed, decision).slice(0, 4).join(', '))
+      const changed = changedWeights(decision, forgotten, versed)
+      check(`the bot learned from its "${decision}" decisions`, changed.length > 0, changed.slice(0, 4).join(', '))
     }
+    await page.screenshot({ path: 'runs/learning-bot-game-over.png' })
     await openSettings(page, 'Bots')
     await page.screenshot({ path: 'runs/learning-bot-settings.png' })
     await closeSettings(page)
