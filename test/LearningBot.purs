@@ -19,7 +19,7 @@ import Data.Array as Array
 import Data.Array.NonEmpty as NEA
 import Data.Either (Either(..), isLeft)
 import Control.Monad.Rec.Class (class MonadRec, Step(..), tailRecM)
-import Data.Foldable (all, and, any, fold, foldM, foldl, sum)
+import Data.Foldable (all, and, any, foldM, foldMap, foldl, sum)
 import Data.Int (toNumber)
 import Data.Lens.Setter (over)
 import Data.List (List(..), (:))
@@ -33,10 +33,10 @@ import Domination.Capability.Log (class Log)
 import Domination.Capability.Random (class Random, RandomM, randomBoolean, randomElement, randomIntBetween, runRandomM, shuffle)
 import Domination.Data.AI (Bot)
 import Domination.Data.AI as AI
-import Domination.Data.AI.Learning (Experience, Model, Outcome(..), Verdict, averageReward, decideWith, decisionCount, drawnIndex, gamesLearned, initialModel, learn, likelihoods, reward, verdictFor, weights)
-import Domination.Data.AI.Learning.Episode (Episode(..), concluded, record, witness)
+import Domination.Data.AI.Learning (Experience, Model, Outcome(..), Verdict, averageReward, blankModel, decideWith, decisionCount, drawnIndex, gamesLearned, initialModel, learn, likelihoods, reward, startingFrom, verdictFor, weights)
+import Domination.Data.AI.Learning.Episode (Conclusion(..), Episode(..), Gap(..), Moment, Report(..), describe, forget, observe, record)
 import Domination.Data.AI.Learning.Features (features)
-import Domination.Data.AI.Learning.Vector (Vector, clampedTo, component, dimensions, dot, fromEntries, minus, scale, toEntries)
+import Domination.Data.AI.Learning.Vector (Vector, clampedTo, component, dimensions, dot, fromEntries, largest, minus, scale, shortenedTo, toEntries)
 import Domination.Data.AI.Strategy (Strategy(..), allStrategies, botName)
 import Domination.Data.Card (Card)
 import Domination.Data.Card as Card
@@ -118,6 +118,17 @@ vector_tests =
         pure $ all (\(Tuple _ value) -> abs value <= limit) (toEntries $ clampedTo limit a)
           <?> show a <> " clamped to " <> show limit
     }
+  , { name: "Vector: shortening keeps the direction and reaches no further than the limit"
+    , test: quick_check 200 do
+        a <- vectorGen
+        limit <- toNumber <$> chooseInt 1 6
+        let shortened = shortenedTo limit a
+        pure $ all_success
+          [ (largest shortened <= limit + 1.0e-9) <?> show shortened
+          , (largest a > limit || shortened == a) <?> "a vector within the limit changed"
+          , (abs (dot shortened a * largest a - dot a a * largest shortened) < 1.0e-6) <?> "the direction changed"
+          ]
+    }
   , { name: "Vector: survives being saved and read back"
     , test: quick_check 200 $ vectorGen <#> \a ->
         assertEquals (readJson $ writeJson a) (Right a)
@@ -137,7 +148,7 @@ policy_tests =
   [ { name: "Policy: the untrained bot is equally likely to make any play"
     , test: quick_check 100 $ optionsGen <#> \options ->
         assertEquals
-          (likelihoods initialModel $ _.features <$> options)
+          (likelihoods blankModel $ _.features <$> options)
           (options $> one / toNumber (NEA.length options))
     }
   , { name: "Policy: likelihoods are finite, never negative, and sum to one"
@@ -246,14 +257,14 @@ drawGen :: Gen Number
 drawGen = (\n -> toNumber n / 1000.0) <$> chooseInt 0 999
 
 modelGen :: Gen Model
-modelGen = foldl (flip learn) initialModel <$> arrayOf lessonGen
+modelGen = foldl (flip learn) blankModel <$> arrayOf lessonGen
 
 lessonGen :: Gen { verdict :: Verdict, experience :: Experience }
 lessonGen = do
   verdict <- verdictGen
   options <- severalOptionsGen
   draw <- drawGen
-  pure { verdict, experience: (decideWith initialModel options draw).experience }
+  pure { verdict, experience: (decideWith blankModel options draw).experience }
 
 verdictGen :: Gen Verdict
 verdictGen = do
@@ -268,19 +279,39 @@ learning_tests =
   [ { name: "Learning: every finished game counts as one game learned"
     , test: quick_check 100 $ arrayOf lessonGen <#> \lessons ->
         assertEquals
-          (gamesLearned $ foldl (flip learn) initialModel lessons)
+          (gamesLearned $ foldl (flip learn) blankModel lessons)
           (Array.length lessons)
     }
   , { name: "Learning: the first game only tells the model what to expect"
-    , test: quick_check 100 $ lessonGen <#> \lesson ->
-        assertEquals (weights $ learn lesson initialModel) mempty
+    , test: quick_check 100 do
+        lesson <- lessonGen
+        starting <- vectorGen
+        pure $ all_success
+          [ assertEquals (weights $ learn lesson blankModel) mempty
+          , assertEquals (weights $ learn lesson $ startingFrom starting) (weights $ startingFrom starting)
+          , assertEquals (weights $ learn lesson initialModel) (weights initialModel)
+          ]
+    }
+  , { name: "Learning: a new bot starts from its practice games, with no games of its own"
+    , test: pure $ all_success
+        [ assertEquals (gamesLearned initialModel) 0
+        , assertEquals (averageReward initialModel) 0.0
+        , (weights initialModel /= mempty) <?> "the starting weights are blank"
+        ]
+    }
+  , { name: "Learning: no one game moves any weight further than one"
+    , test: quick_check 300 do
+        model <- modelGen
+        lesson <- lessonGen
+        pure $ (largest (weights (learn lesson model) `minus` weights model) <= 1.0 + 1.0e-9)
+          <?> show (weights (learn lesson model) `minus` weights model)
     }
   , { name: "Learning: a better game than usual makes its plays more likely, a worse one less"
     , test: quick_check 300 do
         options <- slightlyDifferentOptionsGen
         draw <- drawGen
         score <- chooseInt 0 20
-        let chances = chances_after_learning (expecting score initialModel) options draw score
+        let chances = chances_after_learning (expecting score blankModel) options draw score
         pure $ (chances.won > chances.before && chances.before > chances.lost) <?> show chances
     }
   , { name: "Learning: however a model's games have gone, a better one never makes its plays less likely, a worse one never more"
@@ -300,7 +331,7 @@ learning_tests =
   , { name: "Learning: a game just like the usual one changes no weights"
     , test: quick_check 100 do
         lesson <- lessonGen
-        let settled = learn lesson initialModel
+        let settled = learn lesson blankModel
         pure $ assertEquals (weights $ learn lesson settled) (weights settled)
     }
   , { name: "Learning: no weight ever leaves its limit or stops being a number"
@@ -611,7 +642,7 @@ candidate_tests =
 makes_every_play :: Game -> Effect Result
 makes_every_play game = quietly do
   offered <- AI.candidatePlays bot game >>= Array.filterA (AI.isProgressingPlay game)
-  made <- replicateA 200 $ AI.generateBotPlay bot game
+  made <- replicateA 200 $ map _.chosen <$> AI.generateBotDecision blankModel bot game
   pure $ (Array.length offered > 1 && all (\play -> Array.elem (Right play) made) offered)
     <?> "of " <> show (Array.length offered) <> " plays, made " <> show (Array.length $ Array.nubEq made)
   where
@@ -631,112 +662,206 @@ constraintGen = do
 
 episode_tests :: Array EffectTest
 episode_tests =
-  [ { name: "Episode: nothing is learned from a game that wasn't watched"
-    , test: pure $ assertEquals (isNothing $ concluded Unwitnessed) true
-    }
-  , { name: "Episode: a new game is watched from its first state, whatever game came before"
+  [ { name: "Episode: a finished game the page never saw in progress says nothing"
     , test: quick_check 100 do
-        witnessed <- witnessedGen
-        episode <- elements $ NEA.cons' Unwitnessed [ Witnessed witnessed { step = witnessed.step + 2 } ]
+        moment <- momentGen
+        pure $ assertEquals
+          (observe moment { over = true } NothingSeen)
+          { episode: NothingSeen, conclusion: Nothing }
+    }
+  , { name: "Episode: a new game is followed from its first state, whatever came before"
+    , test: quick_check 200 do
+        episode <- episodeGen
         seat <- chooseInt 0 3
         pure $ assertEquals
-          (witness { step: 0, seat: Just seat } episode)
-          (Witnessed { step: 0, seat, experience: mempty })
+          (observe { step: 0, seat: Just seat, over: false } episode)
+          { episode: Followed { step: 0, seat, decisions: [] }, conclusion: Nothing }
     }
-  , { name: "Episode: showing the same state again changes nothing"
-    , test: quick_check 100 $ witnessedGen <#> \witnessed ->
-        assertEquals
-          (witness { step: witnessed.step, seat: Just witnessed.seat } $ Witnessed witnessed)
-          (Witnessed witnessed)
-    }
-  , { name: "Episode: a game with no Learning Bot isn't watched"
-    , test: quick_check 100 do
+  , { name: "Episode: a game with no Learning Bot is neither followed nor concluded"
+    , test: quick_check 200 do
         episode <- episodeGen
-        step <- chooseInt 0 9
-        pure $ assertEquals (witness { step, seat: Nothing } episode) Unwitnessed
+        moment <- momentGen
+        pure $ assertEquals
+          (observe moment { seat = Nothing } episode)
+          { episode: NothingSeen, conclusion: Nothing }
     }
-  , { name: "Episode: a game watched one play at a time keeps everything it recorded"
+  , { name: "Episode: a game followed one play at a time is learned once, whole, the moment it ends"
     , test: quick_check 200 do
         seat <- chooseInt 0 3
-        experiences <- arrayOf experienceGen
+        first <- experienceGen
+        rest <- arrayOf experienceGen
         let
+          experiences = Array.cons first rest
+          steps = Array.length experiences
+          begun = (observe { step: 0, seat: Just seat, over: false } NothingSeen).episode
           played episode (Tuple step experience) =
-            witness { step: step + 1, seat: Just seat }
-              $ witness { step, seat: Just seat }
-              $ record { step, seat } experience episode
-          episode = foldl played (witness { step: 0, seat: Just seat } Unwitnessed)
+            (observe { step: step + 1, seat: Just seat, over: step + 1 == steps } $ record { step, seat } experience episode)
+          ended = foldl (\{ episode } -> played episode) { episode: begun, conclusion: Nothing }
             $ Array.mapWithIndex Tuple experiences
-        pure $ assertEquals episode
-          $ Witnessed { step: Array.length experiences, seat, experience: foldl append mempty experiences }
+        pure $ all_success
+          [ assertEquals ended
+              { episode: NothingSeen
+              , conclusion: Just $ Learned { seat, experience: foldMap identity experiences }
+              }
+          , assertEquals
+              (observe { step: steps, seat: Just seat, over: true } ended.episode)
+              { episode: NothingSeen, conclusion: Nothing }
+          ]
     }
   , { name: "Episode: other seats' plays move the game on without teaching anything"
-    , test: quick_check 100 do
-        witnessed <- witnessedGen
-        pure $ assertEquals
-          (witness { step: witnessed.step + 1, seat: Just witnessed.seat } $ Witnessed witnessed)
-          (Witnessed witnessed { step = witnessed.step + 1 })
+    , test: quick_check 100 $ followedGen <#> \followed ->
+        assertEquals
+          (observe { step: followed.step + 1, seat: Just followed.seat, over: false } $ Followed followed)
+          { episode: Followed followed { step = followed.step + 1 }, conclusion: Nothing }
     }
-  , { name: "Episode: an undo, a skipped play or a change of seat ends the watching"
+  , { name: "Episode: showing the same state again changes nothing"
+    , test: quick_check 100 $ followedGen <#> \followed ->
+        assertEquals
+          (observe { step: followed.step, seat: Just followed.seat, over: false } $ Followed followed)
+          { episode: Followed followed, conclusion: Nothing }
+    }
+  , { name: "Episode: undoing drops the decisions made since the state returned to, and no others"
     , test: quick_check 300 do
-        witnessed <- witnessedGen
+        followed <- followedGen
+        step <- chooseInt 0 followed.step
+        pure $ assertEquals
+          (observe { step, seat: Just followed.seat, over: false } $ Followed followed)
+          { episode: Followed followed
+              { step = step, decisions = Array.filter (_.step >>> (_ < step)) followed.decisions }
+          , conclusion: Nothing
+          }
+    }
+  , { name: "Episode: a game replayed after an undo is learned from the plays that stood"
+    , test: quick_check 200 do
+        seat <- chooseInt 0 3
+        kept <- experienceGen
+        undone <- experienceGen
+        replayed <- experienceGen
+        let
+          at step over = observe { step, seat: Just seat, over }
+          afterUndo = (at 1 false $ record { step: 1, seat } undone $ (at 1 false $ record { step: 0, seat } kept $ (at 0 false NothingSeen).episode).episode).episode
+        pure $ assertEquals
+          (at 2 true $ record { step: 1, seat } replayed afterUndo).conclusion
+          (Just $ Learned { seat, experience: foldMap identity [ kept, replayed ] })
+    }
+  , { name: "Episode: skipped plays or a change of seat end the following, and the game then says which"
+    , test: quick_check 300 do
+        followed <- followedGen
+        skipped <- chooseInt 2 9
+        otherSeat <- chooseInt 0 3 <#> \seat -> if seat == followed.seat then (seat + 1) `mod` 4 else seat
+        over <- elements $ NEA.cons' true [ false ]
+        let
+          skippedAhead = observe { step: followed.step + skipped, seat: Just followed.seat, over } $ Followed followed
+          movedSeat = observe { step: followed.step + 1, seat: Just otherSeat, over } $ Followed followed
+        pure $ all_success
+          [ assertEquals skippedAhead $ stopped over SkippedPlays
+          , assertEquals movedSeat $ stopped over ChangedSeats
+          ]
+    }
+  , { name: "Episode: a page that joins a game late doesn't follow it, and says so when it ends"
+    , test: quick_check 200 do
         step <- chooseInt 1 12
         seat <- chooseInt 0 3
-        let
-          continues = seat == witnessed.seat && (step == witnessed.step || step == witnessed.step + 1)
-          episode = witness { step, seat: Just seat } $ Witnessed witnessed
-        pure $ (continues || episode == Unwitnessed) <?> show { witnessed, step, seat }
+        pure $ all_success
+          [ assertEquals
+              (observe { step, seat: Just seat, over: false } NothingSeen)
+              (stopped false JoinedLate)
+          , assertEquals
+              (observe { step: step + 1, seat: Just seat, over: true } $ Unfollowed JoinedLate)
+              (stopped true JoinedLate)
+          ]
     }
-  , { name: "Episode: once the watching ends, only a new game starts it again"
+  , { name: "Episode: once the following ends, only a new game starts it again, and the first reason stands"
     , test: quick_check 200 do
-        moments <- arrayOf do
-          step <- chooseInt 1 12
-          seat <- chooseInt 0 3
-          pure { step, seat: Just seat }
+        gap <- gapGen
+        moments <- arrayOf $ momentGen <#> \moment -> moment { step = moment.step + 1, over = false }
         experience <- experienceGen
         pure $ assertEquals
-          (record { step: 1, seat: 0 } experience $ foldl (flip witness) Unwitnessed moments)
-          Unwitnessed
+          ( record { step: 1, seat: 0 } experience
+              $ foldl (\episode moment -> (observe moment episode).episode) (Unfollowed gap)
+              $ moments <#> \moment -> moment { seat = Just 0 }
+          )
+          (Unfollowed gap)
     }
-  , { name: "Episode: a play recorded for another state or seat ends the watching"
+  , { name: "Episode: a play recorded for another state or seat ends the following"
     , test: quick_check 300 do
-        witnessed <- witnessedGen
+        followed <- followedGen
         step <- chooseInt 0 12
         seat <- chooseInt 0 3
         experience <- experienceGen
-        let episode = record { step, seat } experience $ Witnessed witnessed
+        let episode = record { step, seat } experience $ Followed followed
         pure $
-          if step == witnessed.step && seat == witnessed.seat
-          then assertEquals episode $ Witnessed witnessed { experience = witnessed.experience <> experience }
-          else assertEquals episode Unwitnessed
+          if step == followed.step && seat == followed.seat
+          then assertEquals episode
+            $ Followed followed { decisions = Array.snoc followed.decisions { step, experience } }
+          else assertEquals episode $ Unfollowed SkippedPlays
     }
-  , { name: "Episode: a watched game teaches only if the Learning Bot decided something in it"
-    , test: quick_check 200 $ witnessedGen <#> \witnessed ->
+  , { name: "Episode: a followed game the Learning Bot decided nothing in isn't learned"
+    , test: quick_check 100 $ followedGen <#> \followed ->
         assertEquals
-          (concluded $ Witnessed witnessed)
-          ( if decisionCount witnessed.experience > 0
-            then Just { seat: witnessed.seat, experience: witnessed.experience }
-            else Nothing
-          )
+          (observe { step: followed.step, seat: Just followed.seat, over: true } $ Followed followed { decisions = [] })
+          (stopped true NothingDecided)
+    }
+  , { name: "Episode: resetting the bot's learning ends the following of a game it has decided in"
+    , test: quick_check 200 do
+        followed <- followedGen
+        gap <- gapGen
+        pure $ all_success
+          [ assertEquals (forget $ Followed followed)
+              $ if Array.null followed.decisions then Followed followed else Unfollowed ForgotMidGame
+          , assertEquals (forget $ Unfollowed gap) (Unfollowed gap)
+          , assertEquals (forget NothingSeen) NothingSeen
+          ]
+    }
+  , { name: "Episode: every way a game ends for the bot is told in its own words"
+    , test: pure $ all_success
+        [ assertEquals (Array.length $ Array.nub told) (Array.length reports)
+        , all (String.contains (String.Pattern "didn't learn")) (Array.drop 1 told) <?> show told
+        , assertEquals (Array.head told) (Just "The Learning Bot learned from this game.")
+        ]
     }
   ]
+  where
+    stopped over gap =
+      if over
+      then { episode: NothingSeen, conclusion: Just $ NotLearned gap }
+      else { episode: Unfollowed gap, conclusion: Nothing }
+    reports = [ Counted ] <> (NotCounted <$> gaps)
+    told = describe <$> reports
+
+gaps :: Array Gap
+gaps = [ JoinedLate, SkippedPlays, ChangedSeats, ForgotMidGame, NothingDecided ]
+
+gapGen :: Gen Gap
+gapGen = elements $ NEA.cons' JoinedLate gaps
+
+momentGen :: Gen Moment
+momentGen = do
+  step <- chooseInt 0 12
+  seat <- chooseInt 0 3
+  over <- elements $ NEA.cons' true [ false ]
+  pure { step, seat: Just seat, over }
 
 experienceGen :: Gen Experience
 experienceGen = do
-  options <- optionsGen
+  options <- severalOptionsGen
   draw <- drawGen
-  pure (decideWith initialModel options draw).experience
+  pure (decideWith blankModel options draw).experience
 
-witnessedGen :: Gen { step :: Int, seat :: Int, experience :: Experience }
-witnessedGen = do
+-- | A game followed to `step`, the bot having decided at some earlier steps.
+followedGen :: Gen { step :: Int, seat :: Int, decisions :: Array { step :: Int, experience :: Experience } }
+followedGen = do
   step <- chooseInt 0 10
   seat <- chooseInt 0 3
-  experience <- fold <$> arrayOf experienceGen
-  pure { step, seat, experience }
+  decided <- traverse (\decisionStep -> { step: decisionStep, experience: _ } <$> experienceGen)
+    $ Array.filter (\decisionStep -> decisionStep `mod` 2 == seat `mod` 2) $ Array.range 0 (step - 1)
+  pure { step, seat, decisions: if step == 0 then [] else decided }
 
 episodeGen :: Gen Episode
 episodeGen = do
-  witnessed <- witnessedGen
-  elements $ NEA.cons' Unwitnessed [ Witnessed witnessed ]
+  followed <- followedGen
+  gap <- gapGen
+  elements $ NEA.cons' NothingSeen [ Followed followed, Unfollowed gap ]
 
 -- ── Roster ──
 
@@ -794,8 +919,8 @@ storage_tests =
     }
   , { name: "Storage: a saved untrained model reads back as the untrained model"
     , test: pure $ assertEquals
-        (decodeJson (encodeJson initialModel) # either_to_maybe)
-        (Just initialModel)
+        (decodeJson (encodeJson blankModel) # either_to_maybe)
+        (Just blankModel)
     }
   ]
   where
@@ -817,7 +942,7 @@ simulation_tests =
     , test: finishes [ BigMoney, Random, Learning, Random ]
     }
   , { name: "Game: the Learning Bot plays actions, buys cards and resolves choices, deciding as it goes"
-    , test: play_game initialModel [ Learning, Random ] step_limit <#> case _ of
+    , test: play_game blankModel [ Learning, Random ] step_limit <#> case _ of
         Left err -> Failed err
         Right { learnerPlays, experience } -> all_success
           [ any is_played_card learnerPlays <?> "it never played an action card"
@@ -827,20 +952,20 @@ simulation_tests =
           ]
     }
   , { name: "Game: the Learning Bot learns once from each game, and what it learns changes how it plays"
-    , test: train [ Learning, BigMoney ] 6 initialModel <#> case _ of
+    , test: train [ Learning, BigMoney ] 6 blankModel <#> case _ of
         Left err -> Failed err
         Right { model, verdicts } -> all_success
           [ assertEquals (gamesLearned model) 6
           , assertEquals (Array.length verdicts) 6
           , (weights model /= mempty) <?> "six games changed no weight"
-          , (likelihoods model buy_options /= likelihoods initialModel buy_options)
+          , (likelihoods model buy_options /= likelihoods blankModel buy_options)
               <?> "the trained bot buys just as the untrained one does"
           , assertEquals (readJson $ writeJson model) (Right model)
           ]
     }
   ]
   where
-    finishes strategies = play_game initialModel strategies step_limit <#> case _ of
+    finishes strategies = play_game blankModel strategies step_limit <#> case _ of
       Left err -> Failed err
       Right { game } -> (game.result /= Nothing) <?> "the game has no result"
     buy_options = fromMaybe (NEA.singleton mempty) $ NEA.fromArray

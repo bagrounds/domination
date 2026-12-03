@@ -10,6 +10,7 @@ module Domination.Data.AI.Learning
   , Outcome(..)
   , Verdict
   , averageReward
+  , blankModel
   , decide
   , decideWith
   , decisionCount
@@ -19,6 +20,7 @@ module Domination.Data.AI.Learning
   , learn
   , likelihoods
   , reward
+  , startingFrom
   , verdictFor
   , weights
   ) where
@@ -42,7 +44,8 @@ import Data.Number (abs, exp)
 import Data.Show.Generic (genericShow)
 import Data.Traversable (scanl)
 import Domination.Capability.Random (class Random, randomIntBetween)
-import Domination.Data.AI.Learning.Vector (Vector, clampedTo, dot, minus, scale)
+import Domination.Data.AI.Learning.Pretrained as Pretrained
+import Domination.Data.AI.Learning.Vector (Vector, clampedTo, dot, minus, scale, shortenedTo)
 import Domination.Data.Game (Game)
 import Domination.Data.Player as Player
 import Domination.Data.Points as Points
@@ -63,7 +66,7 @@ derive newtype instance showModel :: Show Model
 -- | Weights learned under another schema score features that have since
 -- | changed meaning, so a saved model is only read back under its own.
 schema :: Int
-schema = 1
+schema = 2
 
 instance encodeJsonModel :: EncodeJson Model where
   encodeJson (Model model) = encodeJson
@@ -96,10 +99,19 @@ fromSaved json saved =
     }
   else Left $ Named ("learning model schema " <> show schema) $ UnexpectedValue json
 
--- | Every play scores the same, so the untrained bot picks uniformly.
+-- | What a device's Learning Bot starts from, and returns to when reset:
+-- | weights from practice games, and no games of its own yet.
 initialModel :: Model
-initialModel = Model
-  { weights: mempty
+initialModel = startingFrom Pretrained.weights
+
+-- | Every play scores the same, so this bot picks uniformly.
+blankModel :: Model
+blankModel = startingFrom mempty
+
+-- | A model that has these weights and has yet to learn from a game.
+startingFrom :: Vector -> Model
+startingFrom startingWeights = Model
+  { weights: clampedTo weightLimit startingWeights
   , averageReward: zero
   , rewardDeviation: zero
   , gamesLearned: zero
@@ -130,6 +142,10 @@ advantageLimit = 1.5
 
 smallestDeviation :: Number
 smallestDeviation = 0.001
+
+-- | No one game moves any weight further than this.
+stepLimit :: Number
+stepLimit = 1.0
 
 -- | Keeps any one feature from deciding every play for good.
 weightLimit :: Number
@@ -255,8 +271,8 @@ type Lesson = { verdict :: Verdict, experience :: Experience }
 -- | game only tells the model what to expect.
 learn :: Lesson -> Model -> Model
 learn { verdict, experience } (Model model) = Model
-  { weights: clampedTo weightLimit
-      $ model.weights <> scale (learningRate * advantage) (averageDirection experience)
+  { weights: clampedTo weightLimit $ model.weights
+      <> shortenedTo stepLimit (scale (learningRate * advantage) $ averageDirection experience)
   , averageReward: model.averageReward + rateAfter model.gamesLearned * surprise
   , rewardDeviation: deviation
   , gamesLearned: model.gamesLearned + one

@@ -1207,6 +1207,14 @@ button span,
   margin-right: 0.5em;
 }
 
+.learning-report {
+  margin: 1em 0.5em;
+  padding: 0.5em;
+  border: 1px solid #484;
+  border-radius: 4px;
+  text-align: center;
+}
+
 .bot-delay label {
   display: block;
   margin-bottom: 0.3em;

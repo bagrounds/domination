@@ -19,12 +19,13 @@ import Audio.WebAudio.Types (AudioContext)
 import Data.Array (filter, findIndex, uncons, (:))
 import Data.Array.NonEmpty ((!!))
 import Data.Either (Either(..))
-import Data.Foldable (for_, length)
+import Control.Alt ((<|>))
+import Data.Foldable (foldMap, for_, length)
 import Data.FunctorWithIndex (mapWithIndex)
 import Data.Generic.Rep (class Generic)
 import Data.Lens.Fold ((^?))
 import Data.Lens.Setter ((%~), (.~))
-import Data.Maybe (Maybe(..), fromMaybe, maybe)
+import Data.Maybe (Maybe(..), fromMaybe, isJust, maybe)
 import Data.Tuple (Tuple(..), fst)
 import Data.Int (toNumber)
 import Domination.Capability.Audio (class Audio, beep)
@@ -58,11 +59,11 @@ import Domination.UI.Css as Css
 import Domination.UI.DomSlot (Area(..), DomSlot(..))
 import Domination.UI.Domination.Action (Action(..))
 import Domination.Data.AI as AI
-import Domination.Data.AI.Learning (Model, verdictFor)
-import Domination.Data.AI.Learning.Episode (Episode(..), concluded, record, witness)
+import Domination.Data.AI.Learning (Model, gamesLearned, verdictFor)
+import Domination.Data.AI.Learning.Episode (Conclusion(..), Gap(..), Report, describe, forget, observe, record, report)
 import Domination.Data.AI.Strategy (Strategy(..))
 import Domination.Data.Problem (Problem(..))
-import Domination.UI.Domination.ActiveState (ActiveState, BotConfig, ComponentState, PendingBotPlay, isPendingFor, mkComponentState, playingWith, _active, _i, _playerIndex, _showSupply, _state)
+import Domination.UI.Domination.ActiveState (ActiveState, BotConfig, ComponentState, PendingBotPlay, isPendingFor, mkComponentState, _active, _i, _playerIndex, _showSupply, _state)
 import Domination.UI.Domination.GameEvent (GameEvent(..))
 import Domination.UI.Hud as Hud
 import Domination.UI.Icons as Icons
@@ -90,6 +91,7 @@ data GameQuery a
   | StartNewGameRequest AppState.Config a
   | ConfigureBots BotConfig a
   | UseLearningModel Model a
+  | ForgetLearning Model a
 
 derive instance genericGameQuery :: Generic (GameQuery a) _
 
@@ -229,7 +231,13 @@ handleQuery audioContext = case _ of
     pure $ Just a
 
   UseLearningModel model a -> do
-    H.modify_ _ { learner = playingWith model }
+    H.modify_ _ { learner { model = model } }
+    pure $ Just a
+
+  ForgetLearning model a -> do
+    cancelPendingBotPlay
+    H.modify_ \cs -> cs { learner { model = model, episode = forget cs.learner.episode } }
+    playBotTurns audioContext
     pure $ Just a
 
 type ChildComponents query r m =
@@ -257,10 +265,18 @@ renderPlayerN cs = HH.div
     Just result ->
       [ Standings.render activeState.playerIndex result
         $ standings activeState.state.players
-      ]
+      ] <> foldMap (pure <<< renderLearningReport cs.learner.model) cs.learner.report
   ) <> renderBotOverlay cs
   where
   activeState = cs.active
+
+-- | Under the standings: whether the Learning Bot learned from the game.
+renderLearningReport :: forall w i. Model -> Report -> HTML w i
+renderLearningReport model gameReport = HH.p
+  [ HP.class_ $ HH.ClassName "learning-report"
+  , HP.attr (HH.AttrName "role") "status"
+  ]
+  [ HH.text $ describe gameReport <> " Games learned on this device: " <> show (gamesLearned model) <> "." ]
 
 renderBotOverlay :: forall w. ComponentState -> Array (HTML w Action)
 renderBotOverlay { botConfig: { botDelay }, pendingBotPlay } =
@@ -1049,23 +1065,26 @@ gameShown audioContext = do
   learnFromGame
   playBotTurns audioContext
 
--- | Follows the Learning Bot's game, and hands over what it taught once
--- | it is over: one lesson per game this page watched from the start.
+-- | Follows the Learning Bot's game. The moment it ends, tells whether
+-- | the bot learned from it, handing over the lesson when it did.
 learnFromGame
   :: forall s m
   . HalogenM ComponentState Action s GameEvent m Unit
 learnFromGame = do
   cs <- H.get
   let
-    episode = witness
-      { step: cs.active.i, seat: AI.learnerSeat $ seatedBots cs }
+    over = isJust cs.active.state.result
+    { episode, conclusion } = observe
+      { step: cs.active.i, seat: AI.learnerSeat $ seatedBots cs, over }
       cs.learner.episode
-    lesson = do
-      { seat, experience } <- concluded episode
-      verdict <- verdictFor seat cs.active.state
-      pure { verdict, experience }
-  H.modify_ _ { learner { episode = maybe episode (const Unwitnessed) lesson } }
-  for_ lesson $ H.raise <<< LessonLearned
+    concluded = conclusion <#> case _ of
+      Learned { seat, experience } ->
+        maybe (GameNotLearned NothingDecided) (GameLearned <<< { verdict: _, experience })
+          $ verdictFor seat cs.active.state
+      NotLearned gap -> GameNotLearned gap
+    shown = (report <$> conclusion) <|> (if over then cs.learner.report else Nothing)
+  H.modify_ _ { learner { episode = episode, report = shown } }
+  for_ concluded H.raise
 
 recordExperience
   :: forall s m

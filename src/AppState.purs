@@ -26,6 +26,7 @@ import Data.Tuple (Tuple(..))
 import Effect.Aff (Milliseconds(..))
 import Domination.Capability.Broadcast.WebSocket (WebSocketBroadcaster)
 import Domination.Data.AI.Learning (Model, initialModel)
+import Domination.Data.AI.Learning.Episode (Report)
 import Domination.Data.AI.Strategy (Strategy(..))
 import Domination.Data.BugForm (prefilledUrl)
 import Domination.Data.Card (Card, CardSpec(..))
@@ -130,13 +131,15 @@ type AppState =
 
 -- | `model`: what the Learning Bot has learned on this device.
 -- | `confirmingReset`: a reset waiting for its second tap.
+-- | `lastGame`: what became of the last game this page saw the bot finish.
 type Learning =
   { model :: Model
   , confirmingReset :: Boolean
+  , lastGame :: Maybe Report
   }
 
 knowing :: Model -> Learning
-knowing model = { model, confirmingReset: false }
+knowing model = { model, confirmingReset: false, lastGame: Nothing }
 
 _card :: Lens' CardSpec Card
 _card = lens' f

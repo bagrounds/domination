@@ -235,6 +235,8 @@ learningBot :: ClassName
 learningBot = ClassName "learning-bot"
 learningStatus :: ClassName
 learningStatus = ClassName "learning-status"
+learningLastGame :: ClassName
+learningLastGame = ClassName "learning-last-game"
 
 roomPanel :: ClassName
 roomPanel = ClassName "room-panel"

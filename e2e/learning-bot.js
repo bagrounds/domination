@@ -1,6 +1,6 @@
 // The Learning Bot in a real browser: it plays whole games, learns once from
-// each game the page watched from start to finish, keeps what it learned
-// across a reload, and forgets it when asked.
+// each game the page followed from start to finish, says so when the game
+// ends, keeps what it learned across a reload, and forgets it when asked.
 //
 // One device plays against one Learning Bot. The game ends with the last
 // Estate: the device buys one every few turns, and on every turn of a game
@@ -41,6 +41,17 @@ const gamesLearned = async page => {
 }
 
 const savedModel = page => page.evaluate(() => JSON.parse(localStorage.getItem('learning_model')))
+
+const sameWeights = (a, b) => {
+  const names = [...new Set([...Object.keys(a.weights), ...Object.keys(b.weights)])]
+  return names.every(name => a.weights[name] === b.weights[name])
+}
+
+// What the game-over screen says about the bot's learning; '' when nothing.
+const gameOverReport = async page =>
+  await page.isVisible('.learning-report') ? page.textContent('.learning-report') : ''
+
+const gameLog = page => page.evaluate(() => document.body.textContent)
 
 const chooseKingdom = async (page, cards) => {
   await openSettings(page, 'Kingdom')
@@ -126,14 +137,20 @@ const main = async () => {
         && await page.isVisible('.add-bot-button:text-is("+ Big Money Bot")'))
 
     await playGame(page)
+    const firstReport = await gameOverReport(page)
+    check('the game-over screen says the bot learned from the game',
+      /learned from this game/.test(firstReport) && /Games learned on this device: 1\./.test(firstReport), firstReport)
+    check('the game log says so too', /The Learning Bot learned from this game\. Games learned on this device: 1\./.test(await gameLog(page)))
     check('a game played to the end is learned', await gamesLearned(page) === 1)
+    await openSettings(page, 'Bots')
+    const lastGame = await page.textContent('.learning-last-game')
+    await closeSettings(page)
+    check('Settings tells how the last game went', /Last game: The Learning Bot learned from this game\./.test(lastGame), lastGame)
 
     for (const _ of [2, 3, 4, 5]) await playGame(page)
     const trained = await savedModel(page)
     check('every further game is learned once', await gamesLearned(page) === 5)
-    check('the saved model holds what was learned',
-      trained.gamesLearned === 5 && Object.keys(trained.weights).length > 0,
-      `${Object.keys(trained.weights).length} weights after ${trained.gamesLearned} games`)
+    check('the game-over screen keeps count', /Games learned on this device: 5\./.test(await gameOverReport(page)))
     check('no weight names a card',
       Object.keys(trained.weights).every(name => !/Copper|Estate/.test(name)),
       Object.keys(trained.weights).slice(0, 5).join(', '))
@@ -142,34 +159,42 @@ const main = async () => {
     await page.waitForSelector('.settings-button')
     check('what was learned survives a reload', await gamesLearned(page) === 5)
     check('a finished game shown again after a reload is not learned twice',
-      (await savedModel(page)).gamesLearned === 5)
+      (await savedModel(page)).gamesLearned === 5 && await gameOverReport(page) === '')
 
     await startGame(page)
     await takeTurns(page, 3)
     await page.reload()
     await page.waitForSelector('.next-phase')
     await finishGame(page)
+    const interrupted = await gameOverReport(page)
     check('a game interrupted by a reload teaches nothing', await gamesLearned(page) === 5)
+    check('the game-over screen says why it did not count',
+      /didn't learn from this game: this page didn't follow it from its first play/.test(interrupted), interrupted)
 
     await startGame(page)
     await takeTurns(page, 3)
     await page.click('button.undo')
     await finishGame(page)
-    check('a game with an undo teaches nothing', await gamesLearned(page) === 5)
+    const undone = await gameOverReport(page)
+    check('a game with an undo is learned all the same',
+      await gamesLearned(page) === 6 && /learned from this game/.test(undone), undone)
 
     await playGame(page)
-    check('the next whole game is learned again', await gamesLearned(page) === 6)
+    check('the next whole game is learned again', await gamesLearned(page) === 7)
 
     await openSettings(page, 'Bots')
     await page.click('button:text-is("Reset learning")')
     await page.click('button:text-is("Cancel")')
-    check('a cancelled reset keeps what was learned', (await savedModel(page)).gamesLearned === 6)
+    check('a cancelled reset keeps what was learned', (await savedModel(page)).gamesLearned === 7)
     await page.click('button:text-is("Reset learning")')
     await page.click('button:text-is("Forget it")')
     const forgotten = await savedModel(page)
     await closeSettings(page)
-    check('a confirmed reset forgets everything',
-      await gamesLearned(page) === 0 && forgotten.gamesLearned === 0 && Object.keys(forgotten.weights).length === 0)
+    check('a confirmed reset returns the bot to how it started',
+      await gamesLearned(page) === 0 && forgotten.gamesLearned === 0 && forgotten.averageReward === 0)
+    check('the bot starts from its practice games', Object.keys(forgotten.weights).length > 0,
+      `${Object.keys(forgotten.weights).length} starting weights`)
+    check('the games it played had changed its weights', !sameWeights(trained, forgotten))
 
     await playGame(page)
     check('the bot learns again after a reset', await gamesLearned(page) === 1)

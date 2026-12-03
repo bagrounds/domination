@@ -71,12 +71,13 @@ import Domination.Env (env)
 import Domination.UI.Chat as Chat
 import Domination.UI.Css as Css
 import Domination.UI.DomSlot (Area(..), DomSlot(..))
-import Domination.Data.AI.Learning (initialModel, learn)
+import Domination.Data.AI.Learning (gamesLearned, initialModel, learn)
+import Domination.Data.AI.Learning.Episode (Report(..), describe)
 import Domination.UI.Domination (GameQuery(..))
 import Domination.UI.Domination as Domination
 import Domination.UI.Domination.ActiveState (_playerIndex)
 import Domination.UI.Domination.ActiveState as ActiveState
-import Domination.UI.Domination.GameEvent (GameEvent(LessonLearned, NewState, SaveGame, Undo))
+import Domination.UI.Domination.GameEvent (GameEvent(GameLearned, GameNotLearned, NewState, SaveGame, Undo))
 import Domination.UI.Domination.GameEvent as GameEvent
 import Domination.UI.Domination.ActiveState (ActiveState)
 import Domination.UI.Icons as Icons
@@ -600,7 +601,10 @@ handleAction audioContext = case _ of
 
   CancelLearningReset -> H.modify_ _ { learning { confirmingReset = false } }
 
-  ResetLearning -> keepLearningModel initialModel
+  ResetLearning -> do
+    H.modify_ _ { learning = knowing initialModel }
+    queryGame $ ForgetLearning initialModel
+    saveLearningModel
 
   SwitchSettingsTab tab -> do
     H.modify_ $ (_settingsTab .~ tab) >>> _ { learning { confirmingReset = false } }
@@ -760,8 +764,12 @@ handleAction audioContext = case _ of
     SaveGame activeState -> saveGame activeState
     Undo { i } -> undo i
     GameEvent.ProblemOccurred problem -> reportProblem problem
-    LessonLearned lesson ->
-      H.gets _.learning.model >>= learn lesson >>> keepLearningModel
+    GameLearned lesson -> do
+      model <- learn lesson <$> H.gets _.learning.model
+      useLearningModel model
+      saveLearningModel
+      tellOfLastGame Counted
+    GameNotLearned gap -> tellOfLastGame $ NotCounted gap
   ProblemOccurred problem -> reportProblem problem
   DismissProblem -> do
     H.modify_ \st -> st { notices = dismiss st.notices }
@@ -929,12 +937,16 @@ handleAction audioContext = case _ of
       { botStrategies, botDelay } <- H.gets _.dominationConfig
       queryGame $ ConfigureBots { botStrategies, botDelay }
     useLearningModel model = do
-      H.modify_ _ { learning = knowing model }
+      H.modify_ _ { learning { model = model } }
       queryGame $ UseLearningModel model
     -- The game goes on whether or not the model could be saved.
-    keepLearningModel model = do
-      useLearningModel model
-      save (OnDevice LearningModel) model >>= reportSaveFailure
+    saveLearningModel =
+      H.gets _.learning.model >>= save (OnDevice LearningModel) >>= reportSaveFailure
+    -- Said in the game log too, where it stays once the next game begins.
+    tellOfLastGame report = do
+      H.modify_ _ { learning { lastGame = Just report } }
+      games <- H.gets $ gamesLearned <<< _.learning.model
+      notify $ describe report <> " Games learned on this device: " <> show games <> "."
     -- Async play: the room mailbox (design §6.4). The decisions live in
     -- Domination.Data.Mailbox; these helpers perform them.
     modifySession :: (MailboxSession -> MailboxSession) -> _

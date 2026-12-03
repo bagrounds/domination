@@ -8,8 +8,10 @@ module Domination.Data.AI.Learning.Vector
   , dimensions
   , dot
   , fromEntries
+  , largest
   , minus
   , scale
+  , shortenedTo
   , toEntries
   ) where
 
@@ -19,6 +21,7 @@ import Control.Monad.ST as ST
 import Data.Argonaut.Decode.Class (class DecodeJson, decodeJson)
 import Data.Argonaut.Encode.Class (class EncodeJson)
 import Data.Maybe (fromMaybe)
+import Data.Number (abs)
 import Data.Tuple (Tuple(..))
 import Foreign.Object (Object)
 import Foreign.Object as Object
@@ -68,6 +71,17 @@ minus a b = a <> scale (-one) b
 
 dot :: Vector -> Vector -> Number
 dot (Vector a) b = Object.fold (\total dimension value -> total + value * component dimension b) zero a
+
+-- | How far the vector reaches along the dimension it reaches furthest.
+largest :: Vector -> Number
+largest (Vector entries) = Object.fold (\furthest _ value -> max furthest $ abs value) zero entries
+
+-- | The same direction, reaching no further than `limit` along any dimension.
+shortenedTo :: Number -> Vector -> Vector
+shortenedTo limit vector =
+  if largest vector > limit
+  then scale (limit / largest vector) vector
+  else vector
 
 -- | Every component held within `limit` of zero.
 clampedTo :: Number -> Vector -> Vector
