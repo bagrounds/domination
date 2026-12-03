@@ -13,47 +13,57 @@ tags:
 
 ## 🧑‍💻 Author's Note
 
-👋 The [online-learning research](./2026-12-01-learning-bot-ideation) explored many possible algorithms. This is the deliberately smaller next step: a design to read, change, and approve before implementation. The goal is not a strong Dominion AI. It is the first bot that learns from games, remembers something on this device, and sometimes makes a different purchase because of what it learned.
+👋 The [online-learning research](./2026-12-01-learning-bot-ideation) explored many possible algorithms. This is the deliberately smaller next step: a design to read, change, and approve before implementation. The goal is not a strong Dominion AI. It is a bot that learns from games, remembers something on this device, and can change how it plays across the whole game. This revision expands the initial purchase-only sketch: a bot that otherwise follows Big Money would skip the action phase, so it would not be a useful end-to-end learning bot.
 
-✅ **Proposal in one sentence:** add one **Learning Bot** that learns which affordable card to buy from completed-game results, using a tiny shared linear model over generic card effects, saved once per game on the device.
+✅ **Proposal in one sentence:** add one **Learning Bot** that uses one tiny shared linear policy to choose among its candidate actions, buys, reactions, and card choices, updates from completed-game results, and saves its model on the device.
 
 ## 🎯 The Smallest Useful Scope
 
-- 🛒 **Learn purchases first.** Purchasing shapes the deck and is the most visible strategic choice. The learner ranks affordable, available supply cards. For action plays, reactions, and resolving choices, it reuses the existing Big Money/automatic behavior.
-- 🧮 **Use generic features, not a card lookup table.** A new card can benefit from what the model learned about similar effects, if the engine exposes those effects in the feature representation.
+- 🎮 **Learn the whole decision loop.** At every point where the bot can choose, it ranks candidate action plays, purchases, reactions, and resolutions of card choices. It must not silently delegate the action phase to Big Money or skip it.
+- 🧮 **Use one generic feature model, not a card lookup table.** Candidate actions share the same feature space; cards contribute typed effects, not their names. A new card can benefit from learned weights for represented effects, if the game's engine can execute it.
 - 🏁 **Learn only after a game finishes.** Its own seat's result is the reward. A purchase is not labelled good or bad merely because the game was won or lost.
 - 📱 **One device, one learner per game.** No server, account, model sync, replay buffer, neural-network package, or learning data in room state.
 
-This leaves a real learning loop in place, while deferring the hardest expansions: learning how to play every action card, modelling special effects, saving half-finished training traces, and learning against changing versions of itself.
+This keeps the end-to-end policy and learning loop, while deferring the hardest expansions: strategic search, sophisticated modelling of special effects, saving half-finished training traces, and learning against changing versions of itself.
 
 ## 🎮 What Playing It Looks Like
 
 - ⚙️ Add **Learning Bot** beside **Big Money** and **Random** in the existing Bots settings.
-- 🃏 Play a normal game against it. Its action and choice behavior stays familiar; its purchases come from the learned policy.
-- 📈 After the game, show a small status such as **Games learned: 4**. Its model is updated and saved before the next game, so subsequent purchases can change.
-- ♻️ Add **Reset learning** beside that status. Reset restores the starter behavior and learned-game count to zero.
+- 🃏 Play a normal game against it. It plays action cards, buys, reacts, and resolves choices according to the same learned policy. Early on it may be clumsy or random; the point is to see one complete learner in the game, not a purchase add-on to Big Money.
+- 📈 After the game, show a small status such as **Games learned: 4**. Its model is updated and saved before the next game, so subsequent decisions can change.
+- ♻️ Add **Reset learning** beside that status. Reset restores the zero-weight exploratory policy and learned-game count to zero.
 
 The status is deliberately modest. It confirms the model persisted and updated; it does not claim the bot improved or display a misleading “skill” score.
 
 ## 🧠 The Policy: One Small Shared Scorer
 
-For each purchase candidate, calculate a score:
+For each candidate play at each decision, calculate a score:
 
-`score(state, card) = generic starter score(state, card) + weights · features(state, card)`
+`score(state, play) = weights · features(state, play)`
 
-- 🪶 **Starter score:** a readable, fixed generic prior favors broadly useful printed effects and treats victory points as more useful near the end. It gives the first game a non-random starting point; it contains no card-name priorities.
-- 🧩 **Features:** start with a short fixed list: cost, printed treasure, cards drawn, actions, buys, victory points, victory points multiplied by an endgame indicator, and actions multiplied by the share of action cards in the learner's deck. Normalize counts to keep one feature from dominating just because its units are larger.
-- 🎲 **Choice:** convert candidate scores to a softmax distribution with a fixed, gentle exploration temperature and sample one purchase. Record the chosen feature vector and the distribution's expected feature vector. The engine remains the final authority: candidates still pass through the existing legality/progress check.
-- 🧬 **Generalization boundary:** no feature is keyed by card name. A card with represented effects can share learned weights with other cards. Special effects or rules the feature map cannot describe remain invisible to this MVP; adding those features later is a versioned design change, not automatic understanding of arbitrary future rules.
+- 🧩 **State features:** phase, available actions/buys/money, coarse counts of the learner's own hand and deck, score position, supply availability, and endgame proximity.
+- 🃏 **Play features:** a small set of action-kind flags (play a card, buy, end phase, react, resolve choice), plus generic effect values. A card play or gain can contribute its type, cost, printed cards/actions/buys/treasure/points. A choice can contribute its constructor, limits, and aggregate effects of selected/gained cards; a reaction contributes its type. Do not include card names.
+- 🎲 **Choice:** convert candidate scores to a softmax distribution with a fixed temperature and sample one. Start weights at zero, making the first policy exploratory rather than hand-coded. Record the selected feature vector and the probability-weighted average feature vector. The existing game engine remains the final legality authority.
+- 📏 **Keep choice sets tractable:** reuse the current choice machinery where it provides options; cap very large combinatorial selections at 32 sampled candidates. Always retain required pass/end-phase options. This bounds work per decision; the candidate generator must still include alternatives for every decision family the bot is meant to learn.
+- 🧬 **Generalization boundary:** no feature is keyed by card name. A card with represented effects can share learned weights with other cards. A new engine mechanic or an effect absent from the feature map is not learned automatically; expand the feature vocabulary when adding support for it.
 
-The feature list and starter score are intentionally separate from the learning update. That makes it possible to adjust the representation or initial behavior without rewriting storage, game lifecycle, or the update rule.
+The feature extractor and candidate generator are intentionally separate from the learning update. That makes it possible to improve action/choice representation without rewriting storage or the reward calculation.
+
+| Decision point | Candidate plays the learner compares |
+| --- | --- |
+| Action phase | Play each available Action card, or end the phase |
+| Buy phase | Buy an available affordable card, or end the phase |
+| Reaction | Use each available reaction, or finish reacting |
+| Card choice | Each generated option, card gain, or legal selection of cards |
+
+The policy sees each of these as "choose one candidate from this state." If only one candidate exists, take it; its zero learning signal is fine because there was no alternative to prefer.
 
 ## 🏆 The Learning Update: One Small Step at Game End
 
-Keep a short, in-memory trace for each purchase the Learning Bot actually makes. A trace entry is the chosen feature vector minus the probability-weighted average feature vector for that decision. When the game ends:
+Keep a short, in-memory trace for each decision the Learning Bot actually makes. A trace entry is the chosen feature vector minus the probability-weighted average feature vector for that decision. When the game ends:
 
 - 🥇 Give the learner `+1` for a win, `0` for a tie, and `−1` for a loss, calculated from that bot's own player index.
-- 🧮 Multiply the sum of its trace entries by the outcome minus a running average reward, then take one small gradient step on the shared weights. A win nudges the policy toward its sampled purchases; a loss nudges it away. The average reward reduces some of the noise in game-to-game outcomes.
+- 🧮 Multiply the mean of its trace entries by the outcome minus a running average reward, then take one small gradient step on the shared weights. A win nudges the policy toward its sampled decisions; a loss nudges it away. The average reward reduces some of the noise in game-to-game outcomes, and averaging the trace keeps games with many decisions from automatically receiving larger updates.
 - 💾 Save the new weights, reward average, model version, and completed-game count once. No game log or history of old examples is needed.
 
 This is a minimal episodic policy-gradient update for a softmax linear policy. It is a clearer match for delayed win/loss feedback than pretending each individual purchase has a known correct answer. It will be noisy; repeated games are part of the design, not proof of a bug.
@@ -61,11 +71,11 @@ This is a minimal episodic policy-gradient update for a softmax linear policy. I
 ### 🚧 Deliberate lifecycle limits
 
 - ✅ Record a trace only when the scheduled bot move successfully commits. A cancelled countdown, rejected play, or dry-run candidate is not experience.
-- ↩️ Keep the trace out of undo snapshots. If a game is undone, abandon that game's trace rather than trying to reverse a reward that has not happened yet.
+- ↩️ Keep the trace out of undo snapshots. If a game is undone, invalidate that game's trace rather than trying to reverse it; start learning again at the next new game.
 - 🔄 Update only for a game completed in the current page session with a recorded trace. If the page reloads mid-game, the game can still load as usual, but that incomplete game does not train. A terminal game loaded after a reload is not counted a second time.
-- 👤 Allow only one Learning Bot in the first version. This avoids mixing the reward and trace of multiple learners sharing one device model.
+- 👤 Allow only one Learning Bot in the first version. Other seats may be human or existing bots. This avoids mixing the reward and trace of multiple learners sharing one device model.
 
-These are intentional MVP trade-offs. Persisting and reconciling traces across reloads or undo would couple learning to room history and multiplayer synchronization, which is not needed to get the first learning loop into players' hands.
+These are intentional MVP trade-offs. Persisting and reconciling traces across reloads or undo would couple learning to room history and multiplayer synchronization, which is not needed to get the first end-to-end learning loop into players' hands.
 
 ## 🧱 Small, Separable Parts
 
@@ -73,10 +83,10 @@ These are intentional MVP trade-offs. Persisting and reconciling traces across r
 
 | Part | Responsibility | Keep it independent of |
 | --- | --- | --- |
-| `Data.AI.Learning.Features` | Turn visible buy state and a candidate card into the fixed feature vector; compute the generic starter score. | UI, storage, and card-name-specific weights |
-| `Data.AI.Learning` | Hold the versioned model; score/sample purchase candidates; accumulate a trace; apply one terminal-reward update. | Halogen and browser APIs |
-| `Data.AI` | Add the Learning strategy and offer its purchase candidates to the existing engine validation path. Delegate non-purchase behavior to existing logic. | Duplicating game rules |
-| `UI.Domination` | Start an empty trace for a new game, record committed learner purchases, and submit one terminal result. | Feature math and model serialization |
+| `Data.AI.Learning.Features` | Turn visible game state and any candidate `Play` into one fixed feature vector. | UI, storage, and card-name-specific weights |
+| `Data.AI.Learning` | Hold the versioned model; score/sample candidates in every decision family; accumulate a trace; apply one terminal-reward update. | Halogen and browser APIs |
+| `Data.AI` | Add the Learning strategy and provide candidates for action play, purchase, reaction, and choices to the shared scorer/engine validation path. | Duplicating game rules or falling back to Big Money for whole phases |
+| `UI.Domination` | Start an empty trace for a new game, record committed learner decisions, invalidate on undo, and submit one terminal result. | Feature math and model serialization |
 | Device storage and Bots settings | Load/save the small model, show its game count, add/reset the strategy. | Per-room state, undo history, and network sync |
 
 These are responsibility boundaries, not a demand for five large modules. The pure feature/model code can start as one small module and split only when its responsibilities become hard to read.
@@ -87,27 +97,27 @@ These are responsibility boundaries, not a demand for five large modules. The pu
 - 🧰 The app already distinguishes device keys from room keys in [`StorageKey.purs`](https://github.com/bagrounds/domination/blob/3ed38dac7749c1e59fff854145713132b526599a/src/Data/StorageKey.purs#L36-L57), and routes device values through its existing [`Storage` capability](https://github.com/bagrounds/domination/blob/3ed38dac7749c1e59fff854145713132b526599a/src/Capability/Storage.purs#L37-L74). Add one device key rather than building a new persistence stack.
 - 🏠 Do **not** put it in `CurrentGame`, an undo step, or a room-scoped database record. The learned preferences belong to this browser, not to a shared match.
 - ⚠️ If storage is unavailable or a write fails, finish the game normally and report that learning could not be saved. Do not lose the game result or block future bot moves because optional training state failed.
-- 🧹 Reset deletes/replaces only the learning model. A missing or incompatible model starts from the generic prior; a later feature-schema change can explicitly reset or migrate weights.
+- 🧹 Reset deletes/replaces only the learning model. A missing or incompatible model starts from zero weights; a later feature-schema change can explicitly reset or migrate weights.
 
 This model is tiny enough for the existing device-storage mechanism. IndexedDB remains an option if model state grows or concurrent-tab merging becomes a requirement; it is not necessary for this first version.
 
 ## 🧪 How We Know the First Version Works
 
-- 🧮 **Pure model tests:** same effects with different names produce the same features; probabilities are finite and sum to one; a positive outcome nudges the sampled choice in the expected direction and a negative outcome nudges it away; a missing/old model returns the starter model.
-- 🔄 **Lifecycle tests:** only successful learner purchases enter the trace; cancelled, rejected, remote, and undone moves do not; a result updates once, only for the learner's seat.
+- 🧮 **Pure model tests:** same effects with different names produce the same features; every bot decision family has a feature representation; probabilities are finite and sum to one; positive and negative outcomes move sampled decisions in opposite directions; a missing/old model returns the zero-weight model.
+- 🔄 **Lifecycle tests:** only successful learner actions enter the trace; cancelled, rejected, remote, and undone moves do not; a result updates once, only for the learner's seat.
 - 💾 **Storage tests:** round-trip the model through the existing device storage path; resetting it restores the initial model.
-- 🎲 **Game simulations:** play complete games against the existing Big Money bot and check the same legality and progress invariants as today. For the MVP, success means “it completes games, updates and reloads a model, and its policy can change,” not “it beats Big Money.”
-- 🔍 **Human check:** play several games with one fixed kingdom and note whether purchases change across games; reset and confirm the starting behavior returns. This makes the learning visible without claiming statistical strength from a handful of games.
+- 🎲 **Game simulations:** play complete games against Big Money and Random, and verify that the Learning Bot actually makes action plays, purchases, reactions, and choices where the game offers alternatives. Check the existing legality and progress invariants. MVP success means “it can play full games, update and reload a model, and change decisions,” not “it beats Big Money.”
+- 🔍 **Human check:** play several games with one fixed kingdom and observe changes in different decision types; reset and confirm the zero-weight exploratory behavior returns. This makes learning visible without claiming statistical strength from a handful of games.
 
 ## ✅ Decisions for Approval
 
-1. 🛒 **Start with purchase decisions only**, leaving action play and choice resolution on existing behavior.
-2. 🧮 **Use a shared, name-free linear softmax policy** with a small hand-readable feature list and generic starter prior.
+1. 🎮 **Include every decision family in the policy:** action plays, purchases, reactions, and card-choice resolutions; do not reuse Big Money's action-skip behavior.
+2. 🧮 **Use one shared, name-free linear softmax policy** across those families, with generic state/action features and zero initial weights.
 3. 🏁 **Update once per completed game** from the Learning Bot's own win/tie/loss, using an in-memory trajectory and a small policy-gradient step.
 4. 📱 **Persist one model per browser** in existing device storage; do not sync it or persist unfinished traces.
-5. 🧪 **Treat basic functionality—not beating Big Money—as phase-one success.**
+5. 🧪 **Treat end-to-end play and visible policy change—not beating Big Money—as MVP success.**
 
-If these defaults look right, the implementation can stay focused on the purchase scorer, one model, and one result signal. More ambitious learning can build on those seams after there is a bot to play with.
+If these defaults look right, implementation can stay focused on one candidate scorer, one shared model, and one result signal, while still covering the whole game. More ambitious learning can build on those seams after there is a bot to play with.
 
 ## ✍️ Signed
 
