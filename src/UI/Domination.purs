@@ -264,8 +264,9 @@ renderPlayerN cs = HH.div
     Nothing -> renderPlayers activeState
     Just result ->
       [ Standings.render activeState.playerIndex result
-        $ standings activeState.state.players
-      ] <> foldMap (pure <<< renderLearningReport cs.learner.model) cs.learner.report
+          (foldMap (pure <<< renderLearningReport cs.learner.model) cs.learner.report)
+          $ standings activeState.state.players
+      ]
   ) <> renderBotOverlay cs
   where
   activeState = cs.active

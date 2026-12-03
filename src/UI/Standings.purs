@@ -22,20 +22,24 @@ import Halogen.HTML (ClassName(..), HTML)
 import Halogen.HTML as HH
 import Halogen.HTML.Properties as HP
 
-render :: forall w i. Int -> Result -> NonEmptyArray Standing -> HTML w i
-render viewerIndex result standings = HH.div
+-- | `notices`: what else there is to say about the finished game, shown
+-- | under the standings.
+render :: forall w i. Int -> Result -> Array (HTML w i) -> NonEmptyArray Standing -> HTML w i
+render viewerIndex result notices standings = HH.div
   [ HP.class_ $ ClassName "game-over" ]
-  $ renderText result
-  : HH.table
-    [ HP.class_ $ ClassName "standings-table" ]
-    [ HH.thead_
-      [ HH.tr_ $ (HH.th_ <<< pure <<< HH.text)
-        <$> [ "Place", "Player", "Score", "Behind" ]
+  $ [ renderText result
+    , HH.table
+      [ HP.class_ $ ClassName "standings-table" ]
+      [ HH.thead_
+        [ HH.tr_ $ (HH.th_ <<< pure <<< HH.text)
+          <$> [ "Place", "Player", "Score", "Behind" ]
+        ]
+      , HH.tbody_ $ toArray $ renderStanding viewerIndex <$> standings
       ]
-    , HH.tbody_ $ toArray $ renderStanding viewerIndex <$> standings
     ]
-  : HH.h3_ [ HH.text "Final decks" ]
-  : toArray (renderFinalDeck viewerIndex <$> standings)
+  <> notices
+  <> [ HH.h3_ [ HH.text "Final decks" ] ]
+  <> toArray (renderFinalDeck viewerIndex <$> standings)
 
 renderStanding :: forall w i. Int -> Standing -> HTML w i
 renderStanding viewerIndex { playerIndex, place, score, behindLeader } = HH.tr

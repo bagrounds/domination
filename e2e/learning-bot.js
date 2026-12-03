@@ -7,8 +7,10 @@
 // that drags on, so each game ends whatever the bot has learned to do. Most
 // games use three cards (Copper, Estate, Curse) to be over quickly; the last
 // ones add action cards that give the bot cards to play and choices to make,
-// none of them an attack the device would have to answer. Bots play without
-// delay.
+// none of them an attack the device would have to answer. For those the
+// device holds a saved bot whose plays are all equally likely, since the bot
+// as it starts out buys the Estates before it buys an action card. Bots play
+// without delay.
 //
 // usage: node learning-bot.js   (after `npm run bundle` at the root)
 import { chromium } from 'playwright-core'
@@ -58,6 +60,9 @@ const chooseKingdom = async (page, cards) => {
   await page.click('button:text-is("Select None")')
   for (const card of cards) await page.click(`.kingdom button[aria-label="${card}"]`)
 }
+
+// A saved bot that has yet to prefer any play, one game into its learning.
+const impartialBot = { schema: 2, weights: {}, averageReward: 0, rewardDeviation: 0.5, gamesLearned: 1 }
 
 // The weights for one kind of decision that differ between two models.
 const changedWeights = (decision, before, after) =>
@@ -201,16 +206,27 @@ const main = async () => {
     await playGame(page)
     check('the bot learns again after a reset', await gamesLearned(page) === 1)
 
+    await page.evaluate(bot => localStorage.setItem('learning_model', JSON.stringify(bot)), impartialBot)
+    await page.reload()
+    await page.waitForSelector('.settings-button')
+    check('a saved bot is the one that plays after a reload', await gamesLearned(page) === 1)
     await chooseKingdom(page, actionKingdom)
     for (const _ of [2, 3, 4]) await playGame(page)
     const versed = await savedModel(page)
     check('games with action cards are learned too', versed.gamesLearned === 4)
     for (const decision of ['play', 'buy', 'endActions', 'move', 'choose']) {
-      const changed = changedWeights(decision, forgotten, versed)
+      const changed = changedWeights(decision, impartialBot, versed)
       check(`the bot learned from its "${decision}" decisions`, changed.length > 0, changed.slice(0, 4).join(', '))
     }
+    check('the game-over report is on screen, under the standings', await page.evaluate(() => {
+      const report = document.querySelector('.learning-report').getBoundingClientRect()
+      const standings = document.querySelector('.standings-table').getBoundingClientRect()
+      const hit = document.elementFromPoint(report.left + report.width / 2, report.top + report.height / 2)
+      return report.top >= standings.bottom && report.bottom <= innerHeight && hit !== null && hit.closest('.learning-report') !== null
+    }))
     await page.screenshot({ path: 'runs/learning-bot-game-over.png' })
     await openSettings(page, 'Bots')
+    await page.waitForTimeout(500)
     await page.screenshot({ path: 'runs/learning-bot-settings.png' })
     await closeSettings(page)
     check('the page raised no errors', problems.length === 0, problems.join('; '))

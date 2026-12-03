@@ -1208,7 +1208,7 @@ button span,
 }
 
 .learning-report {
-  margin: 1em 0.5em;
+  margin: 1em 0 0;
   padding: 0.5em;
   border: 1px solid #484;
   border-radius: 4px;
