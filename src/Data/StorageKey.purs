@@ -45,6 +45,7 @@ data DeviceKey
   | PlayerCount
   | BotStrategies
   | BotDelay
+  | LearningModel
   | ServerUrl
   | MailboxUrl
   | RenameProposals
@@ -80,8 +81,8 @@ undoStep = UndoStep <<< historySlot
 allDeviceKeys :: Array DeviceKey
 allDeviceKeys =
   [ PlayerId, Username, Kingdom, PlayerIndex, PlayerCount, BotStrategies, BotDelay
-  , ServerUrl, MailboxUrl, RenameProposals, ConsoleLog, SyncJournal, LegacyRelaySeed
-  , ClearGeneration, RoomsInDatabase
+  , LearningModel, ServerUrl, MailboxUrl, RenameProposals, ConsoleLog, SyncJournal
+  , LegacyRelaySeed, ClearGeneration, RoomsInDatabase
   ]
 
 undoPrefix :: String
@@ -107,6 +108,7 @@ deviceKeyName = case _ of
   PlayerCount -> "player_count"
   BotStrategies -> "bot_strategies"
   BotDelay -> "bot_delay"
+  LearningModel -> "learning_model"
   ServerUrl -> "server-url"
   MailboxUrl -> "mailbox-url"
   RenameProposals -> "rename_proposals"
@@ -225,6 +227,10 @@ describeDeviceKey = case _ of
   BotDelay ->
     { label: "Bot delay"
     , consequence: "Bots return to their default speed."
+    }
+  LearningModel ->
+    { label: "Learning Bot"
+    , consequence: "The Learning Bot forgets what it learned and starts over."
     }
   ServerUrl ->
     { label: "Relay server"

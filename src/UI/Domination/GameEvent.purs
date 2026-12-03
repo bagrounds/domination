@@ -10,6 +10,7 @@
 module Domination.UI.Domination.GameEvent where
 
 import Data.Maybe (Maybe)
+import Domination.Data.AI.Learning (Lesson)
 import Domination.Data.Game (Game)
 import Domination.Data.Play (Play)
 import Domination.Data.Problem (Problem)
@@ -22,3 +23,4 @@ data GameEvent
   | SaveGame ActiveState
   | Undo ActiveState
   | ProblemOccurred Problem
+  | LessonLearned Lesson

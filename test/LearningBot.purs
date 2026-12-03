@@ -1,0 +1,944 @@
+module Test.LearningBot
+  ( Played
+  , Quiet
+  , learning_bot_tests
+  , play_game
+  , quietly
+  , train
+  ) where
+
+import Prelude
+
+import AppState (newConfig)
+import AppState as AppState
+import Data.Argonaut.Core (Json)
+import Data.Argonaut.Decode.Class (decodeJson)
+import Data.Argonaut.Encode.Class (encodeJson)
+import Data.Array ((..))
+import Data.Array as Array
+import Data.Array.NonEmpty as NEA
+import Data.Either (Either(..), isLeft)
+import Control.Monad.Rec.Class (class MonadRec, Step(..), tailRecM)
+import Data.Foldable (all, and, any, fold, foldM, foldl, sum)
+import Data.Int (toNumber)
+import Data.Lens.Setter (over)
+import Data.List (List(..), (:))
+import Data.Maybe (Maybe(..), fromMaybe, isNothing, maybe)
+import Data.Number (abs, isFinite)
+import Data.Traversable (traverse)
+import Data.Tuple (Tuple(..))
+import Data.Unfoldable (replicateA)
+import Domination.Capability.Log (class Log)
+import Domination.Capability.Random (class Random, RandomM, randomBoolean, randomElement, randomIntBetween, runRandomM, shuffle)
+import Domination.Data.AI (Bot)
+import Domination.Data.AI as AI
+import Domination.Data.AI.Learning (Experience, Model, Outcome(..), Verdict, averageReward, decideWith, decisionCount, drawnIndex, gamesLearned, initialModel, learn, likelihoods, reward, verdictFor, weights)
+import Domination.Data.AI.Learning.Episode (Episode(..), concluded, record, witness)
+import Domination.Data.AI.Learning.Features (features)
+import Domination.Data.AI.Learning.Vector (Vector, clampedTo, component, dimensions, dot, fromEntries, minus, scale, toEntries)
+import Domination.Data.AI.Strategy (Strategy(..), allStrategies, botName)
+import Domination.Data.Card (Card)
+import Domination.Data.Card as Card
+import Domination.Data.Cards as Cards
+import Domination.Data.Choice (Choice(..))
+import Domination.Data.Constraint (Constraint(..))
+import Domination.Data.Filter as Filter
+import Domination.Data.Game (Game)
+import Domination.Data.Game as Game
+import Domination.Data.Game.Engine as Engine
+import Domination.Data.Phase (Phase(..))
+import Domination.Data.Pile as Pile
+import Domination.Data.Play (Play(..))
+import Domination.Data.Player as Player
+import Domination.Data.Reaction (Reaction(..))
+import Domination.Data.Result (Result(..)) as Game
+import Domination.Data.StorageKey (DeviceKey(..), StorageKey(..), allDeviceKeys, parseKey, printKey)
+import Effect (Effect)
+import Test.QuickCheck (Result(..), assertEquals, (<?>))
+import Test.QuickCheck.Gen (Gen, arrayOf, chooseInt, elements, vectorOf)
+import Test.Room (all_success, quick_check)
+import Util (readJson, writeJson)
+
+type EffectTest = { name :: String, test :: Effect Result }
+
+learning_bot_tests :: Array EffectTest
+learning_bot_tests =
+  vector_tests
+    <> policy_tests
+    <> learning_tests
+    <> feature_tests
+    <> candidate_tests
+    <> episode_tests
+    <> roster_tests
+    <> storage_tests
+    <> simulation_tests
+
+-- ── Vectors ──
+
+vector_tests :: Array EffectTest
+vector_tests =
+  [ { name: "Vector: adding is associative and commutative, and adding nothing changes nothing"
+    , test: quick_check 200 do
+        a <- vectorGen
+        b <- vectorGen
+        c <- vectorGen
+        pure $ all_success
+          [ assertEquals ((a <> b) <> c) (a <> (b <> c))
+          , assertEquals (a <> b) (b <> a)
+          , assertEquals (a <> mempty) a
+          ]
+    }
+  , { name: "Vector: a vector less itself is nothing"
+    , test: quick_check 200 $ vectorGen <#> \a -> assertEquals (a `minus` a) mempty
+    }
+  , { name: "Vector: the dot product is linear in each vector"
+    , test: quick_check 200 do
+        a <- vectorGen
+        b <- vectorGen
+        c <- vectorGen
+        factor <- toNumber <$> chooseInt (-5) 5
+        pure $ all_success
+          [ assertEquals (dot (a <> b) c) (dot a c + dot b c)
+          , assertEquals (dot (scale factor a) c) (factor * dot a c)
+          , assertEquals (dot a c) (dot c a)
+          ]
+    }
+  , { name: "Vector: entries naming the same dimension add up, and unnamed dimensions are zero"
+    , test: pure $ all_success
+        [ assertEquals (component "a" $ fromEntries [ Tuple "a" 1.0, Tuple "a" 2.0 ]) 3.0
+        , assertEquals (component "b" $ fromEntries [ Tuple "a" 1.0 ]) 0.0
+        , assertEquals (fromEntries [ Tuple "a" 1.0, Tuple "a" (-1.0) ]) mempty
+        ]
+    }
+  , { name: "Vector: clamping holds every component within the limit"
+    , test: quick_check 200 do
+        a <- vectorGen
+        limit <- toNumber <$> chooseInt 0 6
+        pure $ all (\(Tuple _ value) -> abs value <= limit) (toEntries $ clampedTo limit a)
+          <?> show a <> " clamped to " <> show limit
+    }
+  , { name: "Vector: survives being saved and read back"
+    , test: quick_check 200 $ vectorGen <#> \a ->
+        assertEquals (readJson $ writeJson a) (Right a)
+    }
+  ]
+
+vectorGen :: Gen Vector
+vectorGen = fromEntries <$> arrayOf do
+  dimension <- elements $ NEA.cons' "a" [ "b", "c", "d", "e" ]
+  value <- toNumber <$> chooseInt (-9) 9
+  pure $ Tuple dimension value
+
+-- ── The policy ──
+
+policy_tests :: Array EffectTest
+policy_tests =
+  [ { name: "Policy: the untrained bot is equally likely to make any play"
+    , test: quick_check 100 $ optionsGen <#> \options ->
+        assertEquals
+          (likelihoods initialModel $ _.features <$> options)
+          (options $> one / toNumber (NEA.length options))
+    }
+  , { name: "Policy: likelihoods are finite, never negative, and sum to one"
+    , test: quick_check 300 do
+        model <- modelGen
+        options <- optionsGen
+        let chances = likelihoods model $ _.features <$> options
+        pure $ (all isFinite chances && all (_ >= zero) chances && abs (sum chances - one) < 1.0e-9)
+          <?> show chances
+    }
+  , { name: "Policy: a play that scores higher is never less likely"
+    , test: quick_check 300 do
+        model <- modelGen
+        options <- optionsGen
+        let
+          scores = dot (weights model) <<< _.features <$> options
+          chances = likelihoods model $ _.features <$> options
+          ordered = NEA.zip scores chances
+        pure $ and
+          ( do
+              Tuple scoreA chanceA <- NEA.toArray ordered
+              Tuple scoreB chanceB <- NEA.toArray ordered
+              pure $ scoreA <= scoreB || chanceA >= chanceB
+          ) <?> show ordered
+    }
+  , { name: "Policy: a draw picks the play whose share of the unit interval holds it"
+    , test: pure $ all_success
+        [ assertEquals (drawnIndex 0.0 thirds) 0
+        , assertEquals (drawnIndex 0.24 thirds) 0
+        , assertEquals (drawnIndex 0.26 thirds) 1
+        , assertEquals (drawnIndex 0.74 thirds) 1
+        , assertEquals (drawnIndex 0.76 thirds) 2
+        , assertEquals (drawnIndex 0.999999 thirds) 2
+        ]
+    }
+  , { name: "Policy: every draw picks one of the plays on offer, later draws later plays"
+    , test: quick_check 300 do
+        chances <- chancesGen
+        a <- drawGen
+        b <- drawGen
+        let
+          low = drawnIndex (min a b) chances
+          high = drawnIndex (max a b) chances
+        pure $ (low >= 0 && low <= high && high < NEA.length chances)
+          <?> show { chances, a, b }
+    }
+  , { name: "Policy: a decision is one of the plays on offer"
+    , test: quick_check 300 do
+        model <- modelGen
+        options <- optionsGen
+        draw <- drawGen
+        let decision = decideWith model options draw
+        pure $ any (_.option >>> eq decision.chosen) options <?> show decision.chosen
+    }
+  , { name: "Policy: a lone play teaches nothing"
+    , test: quick_check 100 do
+        model <- modelGen
+        features <- vectorGen
+        draw <- drawGen
+        pure $ assertEquals
+          (decideWith model (NEA.singleton { option: 0, features }) draw).experience
+          mempty
+    }
+  , { name: "Policy: a decision among several plays counts once"
+    , test: quick_check 100 do
+        model <- modelGen
+        options <- severalOptionsGen
+        draw <- drawGen
+        pure $ assertEquals (decisionCount (decideWith model options draw).experience) 1
+    }
+  ]
+  where
+    thirds = NEA.cons' 0.25 [ 0.5, 0.25 ]
+
+type TestOption = { option :: Int, features :: Vector }
+
+optionsGen :: Gen (NEA.NonEmptyArray TestOption)
+optionsGen = do
+  first <- vectorGen
+  rest <- arrayOf vectorGen
+  pure $ NEA.mapWithIndex (\option features -> { option, features }) $ NEA.cons' first rest
+
+-- | Each play has a feature of its own, so no two score alike by accident.
+severalOptionsGen :: Gen (NEA.NonEmptyArray TestOption)
+severalOptionsGen = do
+  count <- chooseInt 2 6
+  shared <- vectorOf count vectorGen
+  pure $ fromMaybe (NEA.singleton { option: 0, features: mempty })
+    $ NEA.fromArray
+    $ Array.mapWithIndex
+        (\option features -> { option, features: features <> fromEntries [ Tuple ("own" <> show option) one ] })
+        shared
+
+-- | Plays as a game offers them: close enough that one game's learning is
+-- | a small step.
+slightlyDifferentOptionsGen :: Gen (NEA.NonEmptyArray TestOption)
+slightlyDifferentOptionsGen =
+  map (\option -> option { features = scale 0.01 option.features }) <$> severalOptionsGen
+
+chancesGen :: Gen (NEA.NonEmptyArray Number)
+chancesGen = do
+  model <- modelGen
+  likelihoods model <<< map _.features <$> optionsGen
+
+drawGen :: Gen Number
+drawGen = (\n -> toNumber n / 1000.0) <$> chooseInt 0 999
+
+modelGen :: Gen Model
+modelGen = foldl (flip learn) initialModel <$> arrayOf lessonGen
+
+lessonGen :: Gen { verdict :: Verdict, experience :: Experience }
+lessonGen = do
+  verdict <- verdictGen
+  options <- severalOptionsGen
+  draw <- drawGen
+  pure { verdict, experience: (decideWith initialModel options draw).experience }
+
+verdictGen :: Gen Verdict
+verdictGen = do
+  outcome <- elements $ NEA.cons' Won [ Tied, Lost ]
+  score <- chooseInt (-30) 120
+  pure { outcome, score }
+
+-- ── Learning ──
+
+learning_tests :: Array EffectTest
+learning_tests =
+  [ { name: "Learning: every finished game counts as one game learned"
+    , test: quick_check 100 $ arrayOf lessonGen <#> \lessons ->
+        assertEquals
+          (gamesLearned $ foldl (flip learn) initialModel lessons)
+          (Array.length lessons)
+    }
+  , { name: "Learning: the first game only tells the model what to expect"
+    , test: quick_check 100 $ lessonGen <#> \lesson ->
+        assertEquals (weights $ learn lesson initialModel) mempty
+    }
+  , { name: "Learning: a better game than usual makes its plays more likely, a worse one less"
+    , test: quick_check 300 do
+        options <- slightlyDifferentOptionsGen
+        draw <- drawGen
+        score <- chooseInt 0 20
+        let chances = chances_after_learning (expecting score initialModel) options draw score
+        pure $ (chances.won > chances.before && chances.before > chances.lost) <?> show chances
+    }
+  , { name: "Learning: however a model's games have gone, a better one never makes its plays less likely, a worse one never more"
+    , test: quick_check 300 do
+        model <- modelGen
+        options <- slightlyDifferentOptionsGen
+        draw <- drawGen
+        verdict <- verdictGen
+        let
+          decision = decideWith model options draw
+          before = chance_of decision.chosen options model
+          after = chance_of decision.chosen options
+            $ learn { verdict, experience: decision.experience } model
+        pure $ (if reward verdict > averageReward model then after >= before else after <= before)
+          <?> show { before, after, reward: reward verdict, usual: averageReward model }
+    }
+  , { name: "Learning: a game just like the usual one changes no weights"
+    , test: quick_check 100 do
+        lesson <- lessonGen
+        let settled = learn lesson initialModel
+        pure $ assertEquals (weights $ learn lesson settled) (weights settled)
+    }
+  , { name: "Learning: no weight ever leaves its limit or stops being a number"
+    , test: quick_check 100 $ modelGen <#> \model ->
+        all (\(Tuple _ weight) -> isFinite weight && abs weight <= 8.0) (toEntries $ weights model)
+          <?> show model
+    }
+  , { name: "Learning: winning is worth more than tying, tying more than losing"
+    , test: quick_check 100 $ chooseInt (-30) 120 <#> \score ->
+        (reward { outcome: Won, score } > reward { outcome: Tied, score }
+          && reward { outcome: Tied, score } > reward { outcome: Lost, score })
+          <?> show score
+    }
+  , { name: "Learning: a higher score is worth more, and every reward is within -1 and 1"
+    , test: quick_check 300 do
+        verdict <- verdictGen
+        more <- chooseInt 1 20
+        let
+          lower = reward verdict
+          higher = reward verdict { score = verdict.score + more }
+        pure $ (lower < higher && lower >= -one && higher <= one) <?> show { verdict, lower, higher }
+    }
+  , { name: "Learning: the verdict is the Learning Bot's own, whichever seat it holds"
+    , test: pure $ all_success
+        [ assertEquals (_.outcome <$> verdictFor 0 (finished $ Game.Victory 0)) (Just Won)
+        , assertEquals (_.outcome <$> verdictFor 1 (finished $ Game.Victory 0)) (Just Lost)
+        , assertEquals (_.outcome <$> verdictFor 1 (finished $ Game.Tie [ 0, 1 ])) (Just Tied)
+        , assertEquals (_.outcome <$> verdictFor 2 (finished $ Game.Tie [ 0, 1 ])) (Just Lost)
+        , assertEquals (_.score <$> verdictFor 1 (finished $ Game.Victory 0)) (Just 3)
+        ]
+    }
+  , { name: "Learning: an unfinished game and an empty seat have no verdict"
+    , test: pure $ all_success
+        [ assertEquals (verdictFor 0 $ Game.new 3 Cards.cardMap false) Nothing
+        , assertEquals (verdictFor 3 $ finished $ Game.Victory 0) Nothing
+        ]
+    }
+  , { name: "Learning: a model survives being saved and read back"
+    , test: quick_check 100 $ modelGen <#> \model ->
+        assertEquals (readJson $ writeJson model) (Right model)
+    }
+  , { name: "Learning: a model saved under another schema, or damaged, is not read back"
+    , test: pure $ all_success
+        [ assertEquals (isLeft $ readModel $ withSchema 0) true
+        , assertEquals (isLeft $ readModel $ encodeJson { weights: "none" }) true
+        , assertEquals (isLeft (readJson "not json" :: Either String Model)) true
+        ]
+    }
+  ]
+  where
+    expecting score = learn { verdict: { outcome: Tied, score }, experience: mempty }
+    finished result = (Game.new 3 Cards.cardMap false) { result = Just result }
+    readModel :: Json -> Either String Model
+    readModel = readJson <<< writeJson
+    withSchema schema = encodeJson
+      { schema
+      , weights: (mempty :: Vector)
+      , averageReward: 0.0
+      , rewardDeviation: 0.0
+      , gamesLearned: 0
+      }
+
+-- | How likely the play a model decides on is before the game it is made
+-- | in, and after learning from that game lost or won.
+chances_after_learning
+  :: Model
+  -> NEA.NonEmptyArray TestOption
+  -> Number
+  -> Int
+  -> { lost :: Number, before :: Number, won :: Number }
+chances_after_learning model options draw score =
+  { lost: chanceUnder $ after Lost
+  , before: chanceUnder model
+  , won: chanceUnder $ after Won
+  }
+  where
+    decision = decideWith model options draw
+    chanceUnder = chance_of decision.chosen options
+    after outcome = learn { verdict: { outcome, score }, experience: decision.experience } model
+
+chance_of :: Int -> NEA.NonEmptyArray TestOption -> Model -> Number
+chance_of option options model = fromMaybe zero
+  $ NEA.index (likelihoods model $ _.features <$> options) option
+
+-- ── Features ──
+
+feature_tests :: Array EffectTest
+feature_tests =
+  [ { name: "Features: buying a card is described the same whatever the card is called"
+    , test: quick_check 200 do
+        stackIndex <- chooseInt 0 (Array.length buying.supply - 1)
+        let play = Purchase { playerIndex: 0, stackIndex }
+        pure $ assertEquals
+          (features (over (Game._stack stackIndex) (\stack -> stack { card = renamed stack.card }) buying) play)
+          (features buying play)
+    }
+  , { name: "Features: playing a card is described the same whatever the card is called"
+    , test: quick_check 200 do
+        card <- elements actionCards
+        let play = PlayCard { playerIndex: 0, cardIndex: 0 }
+        pure $ assertEquals
+          (features (holding [ renamed card, copper ]) play)
+          (features (holding [ card, copper ]) play)
+    }
+  , { name: "Features: every card on offer gets features to be bought by"
+    , test: pure $ all_success $ Array.mapWithIndex
+        (\stackIndex stack -> (not $ Array.null $ dimensions $ features buying $ Purchase { playerIndex: 0, stackIndex })
+          <?> stack.card.name)
+        buying.supply
+    }
+  , { name: "Features: every way to act in a turn is told apart"
+    , test: pure $ all_success
+        [ told_apart "action phase" acting
+            [ PlayCard { playerIndex: 0, cardIndex: 0 }
+            , PlayCard { playerIndex: 0, cardIndex: 1 }
+            , EndPhase { playerIndex: 0 }
+            ]
+        , told_apart "buy phase" buying
+            [ Purchase { playerIndex: 0, stackIndex: 0 }
+            , Purchase { playerIndex: 0, stackIndex: 1 }
+            , Purchase { playerIndex: 0, stackIndex: 4 }
+            , Purchase { playerIndex: 0, stackIndex: 8 }
+            , EndPhase { playerIndex: 0 }
+            ]
+        , told_apart "reaction" attacked
+            [ React { playerIndex: 1, reaction: Just BlockAttack }
+            , DoneReacting { playerIndex: 1 }
+            ]
+        ]
+    }
+  , { name: "Features: every way to resolve a card's choice is told apart"
+    , test: all_success <$> traverse resolutions_told_apart
+        [ Tuple "choose one" Cards.stewardChoice
+        , Tuple "choose two" Cards.pawnChoice
+        , Tuple "you may" accept_or_decline
+        , Tuple "trash up to four" Cards.chapelChoice
+        , Tuple "discard down to three" Cards.discardDownTo3
+        , Tuple "put a card on the deck" put_on_deck
+        , Tuple "gain a card" gain_silver_or_estate
+        , Tuple "discard any number" $ special_choice Cards.cellar
+        , Tuple "trash to gain" $ special_choice Cards.remodel
+        ]
+    }
+  , { name: "Features: a play by a seat nobody holds has no features"
+    , test: pure $ assertEquals (features buying $ EndPhase { playerIndex: 9 }) mempty
+    }
+  ]
+  where
+    renamed = _ { name = "A card nobody has heard of" }
+
+told_apart :: String -> Game -> Array Play -> Result
+told_apart label game plays =
+  (Array.length (Array.nubEq described) == Array.length plays && Array.length plays > 1)
+    <?> label <> ": " <> show described
+  where
+    described = features game <$> plays
+
+resolutions_told_apart :: Tuple String Choice -> Effect Result
+resolutions_told_apart (Tuple label choice) =
+  quietly (AI.choiceResolutions Learning 0 choosing choice) <#> \resolutions ->
+    told_apart label choosing $ (\resolved -> ResolveChoice { playerIndex: 0, choice: resolved }) <$> resolutions
+
+special_choice :: Card.CardSpec -> Choice
+special_choice spec = maybe Cards.emptyChoice (\{ command: Card.Choose choice } -> choice) (Card._card spec).special
+
+accept_or_decline :: Choice
+accept_or_decline = Option { choice: Cards.gain4Cash, resolution: Nothing, attack: false }
+
+put_on_deck :: Choice
+put_on_deck = MoveFromTo
+  { n: Exactly 1
+  , filter: Filter.Any
+  , source: Pile.Hand
+  , destination: Pile.Deck
+  , resolution: Nothing
+  , attack: false
+  }
+
+gain_silver_or_estate :: Choice
+gain_silver_or_estate = GainCard
+  { filter: Filter.CostUpTo 3 `Filter.And` Filter.CostUpTo 3
+  , destination: Pile.Discard
+  , resolution: Nothing
+  , attack: false
+  }
+
+copper :: Card
+copper = Card._card Cards.copper
+
+estate :: Card
+estate = Card._card Cards.estate
+
+village :: Card
+village = Card._card Cards.village
+
+smithy :: Card
+smithy = Card._card Cards.smithy
+
+moat :: Card
+moat = Card._card Cards.moat
+
+actionCards :: NEA.NonEmptyArray Card
+actionCards = fromMaybe (NEA.singleton village) $ NEA.fromArray $ Array.filter Card.isAction Cards.cardMap
+
+table :: Game
+table = Game.new 2 Cards.cardMap false
+
+-- | Seat 0 holds these cards on its turn.
+holding :: Array Card -> Game
+holding hand = over (Game._player 0) _ { hand = hand } table
+
+acting :: Game
+acting = holding [ village, smithy, copper, estate ]
+
+buying :: Game
+buying = (holding [ copper, copper, copper, copper, copper ]) { phase = BuyPhase }
+
+-- | Seat 0 can afford little.
+poor :: Game
+poor = (holding [ copper ]) { phase = BuyPhase }
+
+choosing :: Game
+choosing = holding [ copper, copper, estate, village, smithy ]
+
+-- | Seat 1 is attacked while holding a card that blocks attacks.
+attacked :: Game
+attacked = over (Game._player 1)
+  (Player.gainChoice Cards.gainCurse <<< _ { hand = [ moat, copper, copper, estate, estate ] })
+  table
+
+-- ── Candidates ──
+
+candidate_tests :: Array EffectTest
+candidate_tests =
+  [ { name: "Candidates: the Learning Bot may play each different action card, or none"
+    , test: quietly (AI.candidatePlays learner $ holding [ village, village, smithy, copper ]) <#> \plays ->
+        assertEquals plays
+          [ PlayCard { playerIndex: 0, cardIndex: 0 }
+          , PlayCard { playerIndex: 0, cardIndex: 2 }
+          , EndPhase { playerIndex: 0 }
+          ]
+    }
+  , { name: "Candidates: the Learning Bot may buy from any stack that has cards, or nothing"
+    , test: quietly (AI.candidatePlays learner buying) <#> \plays ->
+        assertEquals (Array.length plays) (Array.length buying.supply + 1)
+    }
+  , { name: "Candidates: the Learning Bot may react to an attack, or not"
+    , test: quietly (AI.candidatePlays learner { playerIndex = 1 } attacked) <#> \plays ->
+        assertEquals plays
+          [ React { playerIndex: 1, reaction: Just BlockAttack }
+          , DoneReacting { playerIndex: 1 }
+          ]
+    }
+  , { name: "Candidates: the untrained Learning Bot makes every play on offer sooner or later"
+    , test: all_success <$> traverse makes_every_play [ acting, poor, attacked ]
+    }
+  , { name: "Candidates: few cards offer every selection that names different cards"
+    , test: selections (UpTo 4) [ copper, copper, estate ] <#> \offered ->
+        assertEquals (Array.sort $ named [ copper, copper, estate ] <$> offered)
+          [ [], [ "Copper" ], [ "Copper", "Copper" ], [ "Copper", "Copper", "Estate" ], [ "Copper", "Estate" ], [ "Estate" ] ]
+    }
+  , { name: "Property: selections are allowed, differ in the cards they name, and number at most 32"
+    , test: all_success <$> replicateA 200 do
+        hand <- quietly handGen
+        constraint <- quietly constraintGen
+        offered <- selections constraint hand
+        pure $ all_success
+          [ (Array.length offered <= 32 && not (Array.null offered)) <?> show (Array.length offered) <> " selections"
+          , all (\selection -> selection == Array.nub (Array.sort selection)) offered <?> "an index repeats"
+          , all (all \index -> index >= 0 && index < Array.length hand) offered <?> "an index is outside the hand"
+          , all (Array.length >>> allowed constraint (Array.length hand)) offered
+              <?> show constraint <> " of " <> show (Array.length hand) <> ": " <> show (Array.length <$> offered)
+          , (Array.length (Array.nub $ named hand <$> offered) == Array.length offered) <?> "two selections name the same cards"
+          , (not (allowed constraint (Array.length hand) 0) || Array.elem [] offered) <?> "selecting nothing is missing"
+          ]
+    }
+  ]
+  where
+    learner = { playerIndex: 0, strategy: Learning }
+    selections constraint hand = quietly $ AI.cardSelections Learning constraint Filter.Any hand
+    named hand = Array.sort <<< Array.mapMaybe (map _.name <<< Array.index hand)
+    allowed constraint handSize size = case constraint of
+      UpTo n -> size <= n
+      Exactly n -> size == min n handSize
+      DownTo n -> size == max 0 (handSize - n)
+      Unlimited -> true
+
+makes_every_play :: Game -> Effect Result
+makes_every_play game = quietly do
+  offered <- AI.candidatePlays bot game >>= Array.filterA (AI.isProgressingPlay game)
+  made <- replicateA 200 $ AI.generateBotPlay bot game
+  pure $ (Array.length offered > 1 && all (\play -> Array.elem (Right play) made) offered)
+    <?> "of " <> show (Array.length offered) <> " plays, made " <> show (Array.length $ Array.nubEq made)
+  where
+    bot = { playerIndex: AI.actingPlayerIndex game, strategy: Learning }
+
+handGen :: Quiet (Array Card)
+handGen = do
+  size <- randomIntBetween 0 14
+  Array.catMaybes <$> replicateA size (randomElement [ copper, estate, village, smithy, moat ])
+
+constraintGen :: Quiet Constraint
+constraintGen = do
+  n <- randomIntBetween 0 6
+  fromMaybe Unlimited <$> randomElement [ UpTo n, Exactly n, DownTo n, Unlimited ]
+
+-- ── Episodes ──
+
+episode_tests :: Array EffectTest
+episode_tests =
+  [ { name: "Episode: nothing is learned from a game that wasn't watched"
+    , test: pure $ assertEquals (isNothing $ concluded Unwitnessed) true
+    }
+  , { name: "Episode: a new game is watched from its first state, whatever game came before"
+    , test: quick_check 100 do
+        witnessed <- witnessedGen
+        episode <- elements $ NEA.cons' Unwitnessed [ Witnessed witnessed { step = witnessed.step + 2 } ]
+        seat <- chooseInt 0 3
+        pure $ assertEquals
+          (witness { step: 0, seat: Just seat } episode)
+          (Witnessed { step: 0, seat, experience: mempty })
+    }
+  , { name: "Episode: showing the same state again changes nothing"
+    , test: quick_check 100 $ witnessedGen <#> \witnessed ->
+        assertEquals
+          (witness { step: witnessed.step, seat: Just witnessed.seat } $ Witnessed witnessed)
+          (Witnessed witnessed)
+    }
+  , { name: "Episode: a game with no Learning Bot isn't watched"
+    , test: quick_check 100 do
+        episode <- episodeGen
+        step <- chooseInt 0 9
+        pure $ assertEquals (witness { step, seat: Nothing } episode) Unwitnessed
+    }
+  , { name: "Episode: a game watched one play at a time keeps everything it recorded"
+    , test: quick_check 200 do
+        seat <- chooseInt 0 3
+        experiences <- arrayOf experienceGen
+        let
+          played episode (Tuple step experience) =
+            witness { step: step + 1, seat: Just seat }
+              $ witness { step, seat: Just seat }
+              $ record { step, seat } experience episode
+          episode = foldl played (witness { step: 0, seat: Just seat } Unwitnessed)
+            $ Array.mapWithIndex Tuple experiences
+        pure $ assertEquals episode
+          $ Witnessed { step: Array.length experiences, seat, experience: foldl append mempty experiences }
+    }
+  , { name: "Episode: other seats' plays move the game on without teaching anything"
+    , test: quick_check 100 do
+        witnessed <- witnessedGen
+        pure $ assertEquals
+          (witness { step: witnessed.step + 1, seat: Just witnessed.seat } $ Witnessed witnessed)
+          (Witnessed witnessed { step = witnessed.step + 1 })
+    }
+  , { name: "Episode: an undo, a skipped play or a change of seat ends the watching"
+    , test: quick_check 300 do
+        witnessed <- witnessedGen
+        step <- chooseInt 1 12
+        seat <- chooseInt 0 3
+        let
+          continues = seat == witnessed.seat && (step == witnessed.step || step == witnessed.step + 1)
+          episode = witness { step, seat: Just seat } $ Witnessed witnessed
+        pure $ (continues || episode == Unwitnessed) <?> show { witnessed, step, seat }
+    }
+  , { name: "Episode: once the watching ends, only a new game starts it again"
+    , test: quick_check 200 do
+        moments <- arrayOf do
+          step <- chooseInt 1 12
+          seat <- chooseInt 0 3
+          pure { step, seat: Just seat }
+        experience <- experienceGen
+        pure $ assertEquals
+          (record { step: 1, seat: 0 } experience $ foldl (flip witness) Unwitnessed moments)
+          Unwitnessed
+    }
+  , { name: "Episode: a play recorded for another state or seat ends the watching"
+    , test: quick_check 300 do
+        witnessed <- witnessedGen
+        step <- chooseInt 0 12
+        seat <- chooseInt 0 3
+        experience <- experienceGen
+        let episode = record { step, seat } experience $ Witnessed witnessed
+        pure $
+          if step == witnessed.step && seat == witnessed.seat
+          then assertEquals episode $ Witnessed witnessed { experience = witnessed.experience <> experience }
+          else assertEquals episode Unwitnessed
+    }
+  , { name: "Episode: a watched game teaches only if the Learning Bot decided something in it"
+    , test: quick_check 200 $ witnessedGen <#> \witnessed ->
+        assertEquals
+          (concluded $ Witnessed witnessed)
+          ( if decisionCount witnessed.experience > 0
+            then Just { seat: witnessed.seat, experience: witnessed.experience }
+            else Nothing
+          )
+    }
+  ]
+
+experienceGen :: Gen Experience
+experienceGen = do
+  options <- optionsGen
+  draw <- drawGen
+  pure (decideWith initialModel options draw).experience
+
+witnessedGen :: Gen { step :: Int, seat :: Int, experience :: Experience }
+witnessedGen = do
+  step <- chooseInt 0 10
+  seat <- chooseInt 0 3
+  experience <- fold <$> arrayOf experienceGen
+  pure { step, seat, experience }
+
+episodeGen :: Gen Episode
+episodeGen = do
+  witnessed <- witnessedGen
+  elements $ NEA.cons' Unwitnessed [ Witnessed witnessed ]
+
+-- ── Roster ──
+
+roster_tests :: Array EffectTest
+roster_tests =
+  [ { name: "Roster: the Learning Bot is one of the bots on offer"
+    , test: pure $ all_success
+        [ assertEquals allStrategies [ BigMoney, Random, Learning ]
+        , assertEquals (botName Learning) "Learning Bot"
+        ]
+    }
+  , { name: "Roster: a second Learning Bot is turned away, leaving the table as it was"
+    , test: pure $ assertEquals
+        (seats $ AppState.addBot Learning $ AppState.addBot Learning newConfig)
+        (seats $ AppState.addBot Learning newConfig)
+    }
+  , { name: "Property: no table ever seats more than one Learning Bot"
+    , test: quick_check 300 do
+        strategies <- arrayOf $ elements $ NEA.cons' BigMoney [ Random, Learning ]
+        removals <- arrayOf $ chooseInt 0 5
+        let
+          roster = foldl (flip AppState.removeBot)
+            (foldl (flip AppState.addBot) newConfig strategies)
+            removals
+          rejoined = AppState.addBot Learning roster
+        pure $ all_success
+          [ (learners roster <= 1) <?> show roster.botStrategies
+          , assertEquals (learners rejoined) 1
+          , assertEquals (AI.learnerSeat (bots rejoined) # isNothing) false
+          ]
+    }
+  , { name: "Roster: the Learning Bot's seat is the one its strategy holds"
+    , test: pure $ all_success
+        [ assertEquals (AI.learnerSeat $ AI.assignBotIndices 0 [ BigMoney, Learning ]) (Just 2)
+        , assertEquals (AI.learnerSeat $ AI.assignBotIndices 1 [ Learning, Random ]) (Just 0)
+        , assertEquals (AI.learnerSeat $ AI.assignBotIndices 0 [ BigMoney, Random ]) Nothing
+        ]
+    }
+  ]
+  where
+    seats roster = { players: roster.nextPlayerCount, bots: roster.botStrategies }
+    learners roster = Array.length $ Array.filter (eq Learning) roster.botStrategies
+    bots roster = AI.assignBotIndices roster.nextPlayerIndex roster.botStrategies
+
+-- ── Storage ──
+
+storage_tests :: Array EffectTest
+storage_tests =
+  [ { name: "Storage: the model has a device key of its own, outside every room"
+    , test: pure $ all_success
+        [ assertEquals (printKey $ OnDevice LearningModel) "learning_model"
+        , assertEquals (parseKey "learning_model") (Just $ OnDevice LearningModel)
+        , assertEquals (Array.elem LearningModel allDeviceKeys) true
+        ]
+    }
+  , { name: "Storage: a saved untrained model reads back as the untrained model"
+    , test: pure $ assertEquals
+        (decodeJson (encodeJson initialModel) # either_to_maybe)
+        (Just initialModel)
+    }
+  ]
+  where
+    either_to_maybe = case _ of
+      Right model -> Just model
+      Left _ -> Nothing
+
+-- ── Whole games ──
+
+simulation_tests :: Array EffectTest
+simulation_tests =
+  [ { name: "Game: the untrained Learning Bot finishes a game against Big Money with only legal plays"
+    , test: finishes [ Learning, BigMoney ]
+    }
+  , { name: "Game: the untrained Learning Bot finishes a game against Random from the second seat"
+    , test: finishes [ Random, Learning ]
+    }
+  , { name: "Game: the untrained Learning Bot finishes a four player game"
+    , test: finishes [ BigMoney, Random, Learning, Random ]
+    }
+  , { name: "Game: the Learning Bot plays actions, buys cards and resolves choices, deciding as it goes"
+    , test: play_game initialModel [ Learning, Random ] step_limit <#> case _ of
+        Left err -> Failed err
+        Right { learnerPlays, experience } -> all_success
+          [ any is_played_card learnerPlays <?> "it never played an action card"
+          , any is_purchase learnerPlays <?> "it never bought a card"
+          , any is_resolution learnerPlays <?> "it never resolved a choice"
+          , (decisionCount experience > 0) <?> "it never decided anything"
+          ]
+    }
+  , { name: "Game: the Learning Bot learns once from each game, and what it learns changes how it plays"
+    , test: train [ Learning, BigMoney ] 6 initialModel <#> case _ of
+        Left err -> Failed err
+        Right { model, verdicts } -> all_success
+          [ assertEquals (gamesLearned model) 6
+          , assertEquals (Array.length verdicts) 6
+          , (weights model /= mempty) <?> "six games changed no weight"
+          , (likelihoods model buy_options /= likelihoods initialModel buy_options)
+              <?> "the trained bot buys just as the untrained one does"
+          , assertEquals (readJson $ writeJson model) (Right model)
+          ]
+    }
+  ]
+  where
+    finishes strategies = play_game initialModel strategies step_limit <#> case _ of
+      Left err -> Failed err
+      Right { game } -> (game.result /= Nothing) <?> "the game has no result"
+    buy_options = fromMaybe (NEA.singleton mempty) $ NEA.fromArray
+      $ Array.mapWithIndex (\stackIndex _ -> features buying $ Purchase { playerIndex: 0, stackIndex }) buying.supply
+    is_played_card = case _ of
+      PlayCard _ -> true
+      _ -> false
+    is_purchase = case _ of
+      Purchase _ -> true
+      _ -> false
+    is_resolution = case _ of
+      ResolveChoice _ -> true
+      _ -> false
+
+step_limit :: Int
+step_limit = 100000
+
+-- | A finished game, and what the Learning Bot did in it.
+type Played =
+  { game :: Game
+  , experience :: Experience
+  , learnerPlays :: List Play
+  }
+
+-- | Plays a whole game between bots, one per seat, every play checked as
+-- | the browser checks it: accepted by the rules and changing the game,
+-- | with no card appearing or vanishing.
+play_game :: Model -> Array Strategy -> Int -> Effect (Either String Played)
+play_game model strategies maxSteps = quietly do
+  started <- Engine.makeAutoPlay newGame $ Game.new playerCount Cards.cardMap false
+  case started of
+    Left err -> pure $ Left $ "setup failed: " <> err
+    Right game -> play_steps model (seated strategies) (card_count game) maxSteps
+      { game, experience: mempty, learnerPlays: Nil }
+  where
+    playerCount = Array.length strategies
+    newGame = NewGame { playerCount, supply: Cards.cardMap, longGame: false }
+
+seated :: Array Strategy -> Array Bot
+seated = Array.mapWithIndex \playerIndex strategy -> { playerIndex, strategy }
+
+card_count :: Game -> Int
+card_count game =
+  sum (Array.length <<< Player.allCards <$> game.players)
+    + sum (_.count <$> game.supply)
+    + Array.length game.trash
+
+play_steps :: Model -> Array Bot -> Int -> Int -> Played -> Quiet (Either String Played)
+play_steps model bots cards maxSteps = tailRecM play_step <<< { remaining: maxSteps, played: _ }
+  where
+    stop = pure <<< Done
+    play_step { remaining, played: played@{ game } } =
+      case game.result, AI.findBotToAct bots game of
+        Just _, _ -> stop $ Right played
+        Nothing, Nothing -> stop $ Left "no bot found for the acting player"
+        Nothing, Just _ | remaining <= 0 -> stop $ Left "the game did not finish within the step limit"
+        Nothing, Just bot -> AI.generateBotDecision model bot game >>= case _ of
+          Left err -> stop $ Left err
+          Right decision -> Engine.makeAutoPlay decision.chosen game >>= case _ of
+            Left err -> stop $ Left $ "the rules refused " <> show decision.chosen <> ": " <> err
+            Right game'
+              | game' == game -> stop $ Left $ "no progress from " <> show decision.chosen
+              | card_count game' /= cards -> stop $ Left $ "cards appeared or vanished after " <> show decision.chosen
+              | otherwise -> pure $ Loop
+                  { remaining: remaining - 1
+                  , played:
+                      { game: game'
+                      , experience: played.experience <> decision.experience
+                      , learnerPlays:
+                          if bot.strategy == Learning
+                          then decision.chosen : played.learnerPlays
+                          else played.learnerPlays
+                      }
+                  }
+
+-- | Plays `games` games in a row, the model learning from each as the
+-- | browser has it learn: one step per finished game.
+train
+  :: Array Strategy
+  -> Int
+  -> Model
+  -> Effect (Either String { model :: Model, verdicts :: Array Verdict })
+train strategies games model = foldM trained (Right { model, verdicts: [] }) (1 .. games)
+  where
+    trained progress _ = case progress of
+      Left err -> pure $ Left err
+      Right { model: current, verdicts } ->
+        play_game current strategies step_limit <#> case _ of
+          Left err -> Left err
+          Right { game, experience } -> maybe (Left "the Learning Bot has no verdict") Right do
+            seat <- AI.learnerSeat $ seated strategies
+            verdict <- verdictFor seat game
+            Just
+              { model: learn { verdict, experience } current
+              , verdicts: Array.snoc verdicts verdict
+              }
+
+-- | Bot games without the play-by-play in the console, however long.
+newtype Quiet a = Quiet (Effect a)
+
+derive newtype instance functorQuiet :: Functor Quiet
+derive newtype instance applyQuiet :: Apply Quiet
+derive newtype instance applicativeQuiet :: Applicative Quiet
+derive newtype instance bindQuiet :: Bind Quiet
+derive newtype instance monadQuiet :: Monad Quiet
+derive newtype instance monadRecQuiet :: MonadRec Quiet
+
+instance logQuiet :: Log Quiet where
+  log = const $ pure unit
+  error = const $ pure unit
+
+instance randomQuiet :: Random Quiet where
+  shuffle = randomly <<< shuffle
+  randomElement = randomly <<< randomElement
+  randomIntBetween a = randomly <<< randomIntBetween a
+  randomBoolean = randomly randomBoolean
+
+randomly :: RandomM ~> Quiet
+randomly = Quiet <<< runRandomM
+
+quietly :: Quiet ~> Effect
+quietly (Quiet m) = m

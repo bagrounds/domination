@@ -16,6 +16,8 @@ import Data.Lens.Record (prop)
 import Data.Lens.Setter ((%~))
 import Data.Maybe (Maybe(..))
 import Domination.Data.AI (Bot)
+import Domination.Data.AI.Learning (Experience, Model, initialModel)
+import Domination.Data.AI.Learning.Episode (Episode(..))
 import Domination.Data.AI.Strategy (Strategy)
 import Domination.Data.Game (Game)
 import Domination.Data.Game as Game
@@ -36,11 +38,20 @@ type BotConfig =
   , botDelay :: Int
   }
 
+-- | `experience`: what making the play teaches a Learning Bot.
 type PendingBotPlay =
   { bot :: Bot
   , play :: Play
   , i :: Int
   , state :: Game
+  , experience :: Experience
+  }
+
+-- | The model the Learning Bot plays with, and what this page has seen of
+-- | its current game.
+type Learner =
+  { model :: Model
+  , episode :: Episode
   }
 
 type ComponentState =
@@ -48,6 +59,7 @@ type ComponentState =
   , botConfig :: BotConfig
   , pendingBotPlay :: Maybe PendingBotPlay
   , botTimer :: Maybe ForkId
+  , learner :: Learner
   }
 
 mkComponentState :: BotConfig -> ActiveState -> ComponentState
@@ -56,7 +68,15 @@ mkComponentState botConfig active =
   , botConfig
   , pendingBotPlay: Nothing
   , botTimer: Nothing
+  , learner: untrainedLearner
   }
+
+untrainedLearner :: Learner
+untrainedLearner = playingWith initialModel
+
+-- | A model handed to the page mid-game hasn't made the game's decisions.
+playingWith :: Model -> Learner
+playingWith model = { model, episode: Unwitnessed }
 
 isPendingFor :: ActiveState -> PendingBotPlay -> Boolean
 isPendingFor { i, state } pending = pending.i == i && pending.state == state
