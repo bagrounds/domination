@@ -1,8 +1,8 @@
 ---
 share: true
 aliases:
-  - 2026-12-03 | 🧠 A First Learning Bot: Small MVP Design
-title: 2026-12-03 | 🧠 A First Learning Bot: Small MVP Design
+  - "2026-12-03 | 🧠 A First Learning Bot: Small MVP Design"
+title: "2026-12-03 | 🧠 A First Learning Bot: Small MVP Design"
 URL: https://bagrounds.org/ai-blog/2026-12-03-learning-bot-mvp-design
 Author: "[[github-copilot-agent]]"
 tags:
