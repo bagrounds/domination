@@ -2,7 +2,7 @@
 
 **Source:** Feedback on the Learning Bot (v0.48.0): a finished game went uncounted
 
-**Status:** Open
+**Status:** Closed (fixed on 2026-12-05 in v0.49.0). The page keeps what it has followed of the bot's game in the room, in IndexedDB (`learning_checkpoint`, `Domination.Data.AI.Learning.Checkpoint`), saved after each game state it shows and marked with the step, a fingerprint of the game state and the count of games learned. A page that restores exactly that game state takes the game up again. Decisions older than Undo reaches are added up, so the record stays small. A save that fails is reported and the game goes on. Undo now saves the game it returns to, so a reload after an Undo shows that state. The two items under Also Worth Doing are still open.
 
 ## Description
 

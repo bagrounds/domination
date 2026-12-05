@@ -308,9 +308,9 @@ renderLearning { model, confirmingReset, lastGame } = HH.div
   <> foldMap (\gameReport -> [ HH.p [ HP.class_ Css.learningLastGame ] [ HH.text $ "Last game: " <> describe gameReport ] ]) lastGame
   <> [ HH.p_
       [ HH.text $ "It starts out with what it learned in practice games against the Big Money Bot."
-        <> " It learns the moment a game ends, from each game this page follows from its first play to its last;"
+        <> " It learns the moment a game ends, from each game this device follows from its first play to its last;"
         <> " the game-over screen and the game log say whether it did."
-        <> " Undoing is fine. Reloading the page during a game is not."
+        <> " Undoing and reloading the page are fine."
       ]
     ]
   <> reset
