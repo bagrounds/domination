@@ -1,6 +1,7 @@
 // The Learning Bot in a real browser: it plays whole games, learns once from
 // each game the page followed from start to finish, says so when the game
-// ends, keeps what it learned across a reload, and forgets it when asked.
+// ends, keeps what it learned across a reload, takes a game in progress up
+// again after a reload, and forgets what it learned when asked.
 //
 // One device plays against one Learning Bot. The game ends with the last
 // Estate: the device buys one every few turns, and on every turn of a game
@@ -49,6 +50,37 @@ const savedModel = page => page.evaluate(() => JSON.parse(localStorage.getItem('
 // What the game-over screen says about the bot's learning; '' when nothing.
 const gameOverReport = async page =>
   await page.isVisible('.learning-report') ? page.textContent('.learning-report') : ''
+
+// What the room keeps of the bot's game in progress, read straight from
+// IndexedDB: null when there is no record.
+const checkpoint = page => page.evaluate(() => new Promise((resolve, reject) => {
+  const opening = indexedDB.open('domination')
+  opening.onerror = () => reject(opening.error)
+  opening.onsuccess = () => {
+    const database = opening.result
+    const reading = database.transaction('entries').objectStore('entries').get('learning_checkpoint')
+    reading.onerror = () => reject(reading.error)
+    reading.onsuccess = () => {
+      database.close()
+      resolve(reading.result === undefined ? null : JSON.parse(reading.result.value))
+    }
+  }
+}))
+
+const forgetCheckpoint = page => page.evaluate(() => new Promise((resolve, reject) => {
+  const opening = indexedDB.open('domination')
+  opening.onerror = () => reject(opening.error)
+  opening.onsuccess = () => {
+    const database = opening.result
+    const deleting = database.transaction('entries', 'readwrite')
+    deleting.objectStore('entries').delete('learning_checkpoint')
+    deleting.onerror = () => reject(deleting.error)
+    deleting.oncomplete = () => {
+      database.close()
+      resolve()
+    }
+  }
+}))
 
 const gameLog = page => page.evaluate(() => document.body.textContent)
 
@@ -99,6 +131,18 @@ const takeTurns = async (page, turns) => {
     await page.waitForTimeout(20)
   }
   return taken
+}
+
+// Waits for this device's turn, when nothing is left to save.
+const awaitMyTurn = async page => {
+  await page.waitForFunction(() =>
+    /^Complete/.test(document.querySelector('.next-phase')?.textContent ?? ''))
+  await page.waitForTimeout(300)
+}
+
+const reload = async page => {
+  await page.reload()
+  await page.waitForSelector('.next-phase')
 }
 
 const finishGame = async page => {
@@ -167,11 +211,45 @@ const main = async () => {
 
     await startGame(page)
     await takeTurns(page, 3)
-    await page.reload()
-    await page.waitForSelector('.next-phase')
+    await awaitMyTurn(page)
+    const inProgress = await checkpoint(page)
+    check('the room keeps the bot\'s game in progress', inProgress?.saved?.episode?.followed !== undefined,
+      JSON.stringify(inProgress)?.slice(0, 200))
+    await reload(page)
+    await finishGame(page)
+    const resumed = await gameOverReport(page)
+    check('a game interrupted by a reload is learned all the same, once',
+      await gamesLearned(page) === 6 && /learned from this game/.test(resumed), resumed)
+    check('the room keeps nothing once the game is over', (await checkpoint(page))?.saved === null,
+      JSON.stringify(await checkpoint(page))?.slice(0, 200))
+
+    await startGame(page)
+    for (const _ of [1, 2, 3]) {
+      await takeTurns(page, 2)
+      await reload(page)
+    }
+    await finishGame(page)
+    check('a game reloaded again and again, whatever the moment, is learned once',
+      await gamesLearned(page) === 7, await gameOverReport(page))
+
+    await startGame(page)
+    await takeTurns(page, 3)
+    await awaitMyTurn(page)
+    await page.click('button.undo')
+    await page.waitForTimeout(300)
+    await reload(page)
+    await finishGame(page)
+    check('a game undone and then reloaded is learned all the same',
+      await gamesLearned(page) === 8, await gameOverReport(page))
+
+    await startGame(page)
+    await takeTurns(page, 3)
+    await awaitMyTurn(page)
+    await forgetCheckpoint(page)
+    await reload(page)
     await finishGame(page)
     const interrupted = await gameOverReport(page)
-    check('a game interrupted by a reload teaches nothing', await gamesLearned(page) === 5)
+    check('a game the room kept nothing of teaches nothing after a reload', await gamesLearned(page) === 8)
     check('the game-over screen says why it did not count',
       /didn't learn from this game: this page didn't follow it from its first play/.test(interrupted), interrupted)
 
@@ -181,15 +259,15 @@ const main = async () => {
     await finishGame(page)
     const undone = await gameOverReport(page)
     check('a game with an undo is learned all the same',
-      await gamesLearned(page) === 6 && /learned from this game/.test(undone), undone)
+      await gamesLearned(page) === 9 && /learned from this game/.test(undone), undone)
 
     await playGame(page)
-    check('the next whole game is learned again', await gamesLearned(page) === 7)
+    check('the next whole game is learned again', await gamesLearned(page) === 10)
 
     await openSettings(page, 'Bots')
     await page.click('button:text-is("Reset learning")')
     await page.click('button:text-is("Cancel")')
-    check('a cancelled reset keeps what was learned', (await savedModel(page)).gamesLearned === 7)
+    check('a cancelled reset keeps what was learned', (await savedModel(page)).gamesLearned === 10)
     await page.click('button:text-is("Reset learning")')
     await page.click('button:text-is("Forget it")')
     const forgotten = await savedModel(page)

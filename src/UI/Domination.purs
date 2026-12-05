@@ -60,7 +60,8 @@ import Domination.UI.DomSlot (Area(..), DomSlot(..))
 import Domination.UI.Domination.Action (Action(..))
 import Domination.Data.AI as AI
 import Domination.Data.AI.Learning (Model, gamesLearned, verdictFor)
-import Domination.Data.AI.Learning.Episode (Conclusion(..), Gap(..), Report, describe, forget, observe, record, report)
+import Domination.Data.AI.Learning.Checkpoint (Checkpoint, Shown, checkpoint, resume)
+import Domination.Data.AI.Learning.Episode (Conclusion(..), Episode(..), Gap(..), Report, describe, forget, observe, record, report)
 import Domination.Data.AI.Strategy (Strategy(..))
 import Domination.Data.Problem (Problem(..))
 import Domination.UI.Domination.ActiveState (ActiveState, BotConfig, ComponentState, PendingBotPlay, isPendingFor, mkComponentState, _active, _i, _playerIndex, _showSupply, _state)
@@ -92,6 +93,7 @@ data GameQuery a
   | ConfigureBots BotConfig a
   | UseLearningModel Model a
   | ForgetLearning Model a
+  | ResumeLearning Checkpoint a
 
 derive instance genericGameQuery :: Generic (GameQuery a) _
 
@@ -237,7 +239,12 @@ handleQuery audioContext = case _ of
   ForgetLearning model a -> do
     cancelPendingBotPlay
     H.modify_ \cs -> cs { learner { model = model, episode = forget cs.learner.episode } }
+    keepEpisode
     playBotTurns audioContext
+    pure $ Just a
+
+  ResumeLearning saved a -> do
+    H.modify_ _ { learner { episode = NothingSeen, saved = saved } }
     pure $ Just a
 
 type ChildComponents query r m =
@@ -1075,9 +1082,11 @@ learnFromGame = do
   cs <- H.get
   let
     over = isJust cs.active.state.result
-    { episode, conclusion } = observe
-      { step: cs.active.i, seat: AI.learnerSeat $ seatedBots cs, over }
-      cs.learner.episode
+    learnerSeat = AI.learnerSeat $ seatedBots cs
+    followed = case cs.learner.episode, shownState cs <$ learnerSeat of
+      NothingSeen, Just state -> resume state cs.learner.saved
+      unresumable, _ -> unresumable
+    { episode, conclusion } = observe { step: cs.active.i, seat: learnerSeat, over } followed
     concluded = conclusion <#> case _ of
       Learned { seat, experience } ->
         maybe (GameNotLearned NothingDecided) (GameLearned <<< { verdict: _, experience })
@@ -1086,6 +1095,24 @@ learnFromGame = do
     shown = (report <$> conclusion) <|> (if over then cs.learner.report else Nothing)
   H.modify_ _ { learner { episode = episode, report = shown } }
   for_ concluded H.raise
+  keepEpisode
+
+-- | The game state shown, as a checkpoint marks it.
+shownState :: ComponentState -> Shown
+shownState cs =
+  { step: cs.active.i, game: cs.active.state, gamesLearned: gamesLearned cs.learner.model }
+
+-- | Has the room keep what the page now follows of the Learning Bot's game,
+-- | so a reload takes it up from here.
+keepEpisode
+  :: forall s m
+  . HalogenM ComponentState Action s GameEvent m Unit
+keepEpisode = do
+  cs <- H.get
+  let saved = checkpoint (shownState cs) cs.learner.episode
+  when (saved /= cs.learner.saved) do
+    H.modify_ _ { learner { saved = saved } }
+    H.raise $ SaveCheckpoint saved
 
 recordExperience
   :: forall s m

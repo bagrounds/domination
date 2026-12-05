@@ -34,7 +34,9 @@ import Domination.Capability.Random (class Random, RandomM, randomBoolean, rando
 import Domination.Data.AI (Bot)
 import Domination.Data.AI as AI
 import Domination.Data.AI.Learning (Experience, Model, Outcome(..), Verdict, averageReward, blankModel, decideWith, decisionCount, drawnIndex, gamesLearned, initialModel, learn, likelihoods, reward, startingFrom, verdictFor, weights)
-import Domination.Data.AI.Learning.Episode (Conclusion(..), Episode(..), Gap(..), Moment, Report(..), describe, forget, observe, record)
+import Domination.Data.AI.Learning as Learning
+import Domination.Data.AI.Learning.Checkpoint (Checkpoint(..), checkpoint, fingerprint, resume)
+import Domination.Data.AI.Learning.Episode (Conclusion(..), Episode(..), Following, Gap(..), Moment, Report(..), begun, describe, forget, observe, record)
 import Domination.Data.AI.Learning.Features (features)
 import Domination.Data.AI.Learning.Vector (Vector, clampedTo, component, dimensions, dot, fromEntries, largest, minus, scale, shortenedTo, toEntries)
 import Domination.Data.AI.Strategy (Strategy(..), allStrategies, botName)
@@ -50,10 +52,12 @@ import Domination.Data.Game.Engine as Engine
 import Domination.Data.Phase (Phase(..))
 import Domination.Data.Pile as Pile
 import Domination.Data.Play (Play(..))
+import Domination.Data.Room (Room(..))
 import Domination.Data.Player as Player
 import Domination.Data.Reaction (Reaction(..))
 import Domination.Data.Result (Result(..)) as Game
-import Domination.Data.StorageKey (DeviceKey(..), StorageKey(..), allDeviceKeys, parseKey, printKey)
+import Domination.Data.StorageKey (DeviceKey(..), RoomKey(..), StorageKey(..), allDeviceKeys, parseKey, printKey)
+import Domination.Data.Undo (historySlots)
 import Effect (Effect)
 import Test.QuickCheck (Result(..), assertEquals, (<?>))
 import Test.QuickCheck.Gen (Gen, arrayOf, chooseInt, elements, vectorOf)
@@ -70,6 +74,7 @@ learning_bot_tests =
     <> feature_tests
     <> candidate_tests
     <> episode_tests
+    <> checkpoint_tests
     <> roster_tests
     <> storage_tests
     <> simulation_tests
@@ -675,7 +680,10 @@ episode_tests =
         seat <- chooseInt 0 3
         pure $ assertEquals
           (observe { step: 0, seat: Just seat, over: false } episode)
-          { episode: Followed { step: 0, seat, decisions: [] }, conclusion: Nothing }
+          { episode: Followed
+              { step: 0, seat, settled: { before: 0, plays: 0, experience: mempty }, decisions: [] }
+          , conclusion: Nothing
+          }
     }
   , { name: "Episode: a game with no Learning Bot is neither followed nor concluded"
     , test: quick_check 200 do
@@ -689,33 +697,46 @@ episode_tests =
     , test: quick_check 200 do
         seat <- chooseInt 0 3
         first <- experienceGen
-        rest <- arrayOf experienceGen
+        steps <- chooseInt 0 30
+        rest <- vectorOf steps experienceGen
         let
           experiences = Array.cons first rest
-          steps = Array.length experiences
-          begun = (observe { step: 0, seat: Just seat, over: false } NothingSeen).episode
-          played episode (Tuple step experience) =
-            (observe { step: step + 1, seat: Just seat, over: step + 1 == steps } $ record { step, seat } experience episode)
-          ended = foldl (\{ episode } -> played episode) { episode: begun, conclusion: Nothing }
-            $ Array.mapWithIndex Tuple experiences
+          ended = playedThrough seat experiences
         pure $ all_success
           [ assertEquals ended
               { episode: NothingSeen
-              , conclusion: Just $ Learned { seat, experience: foldMap identity experiences }
+              , conclusion: Just $ Learned { seat, experience: foldl (<>) mempty experiences }
               }
           , assertEquals
-              (observe { step: steps, seat: Just seat, over: true } ended.episode)
+              (observe { step: Array.length experiences, seat: Just seat, over: true } ended.episode)
               { episode: NothingSeen, conclusion: Nothing }
           ]
     }
+  , { name: "Property: however long a game runs, its episode holds no more decisions than Undo can take back"
+    , test: quick_check 100 do
+        seat <- chooseInt 0 3
+        steps <- chooseInt 1 60
+        experiences <- vectorOf steps experienceGen
+        let
+          held = Array.mapMaybe (_.episode >>> following)
+            $ Array.scanl (\{ episode } -> played seat episode) (begunAt seat)
+            $ Array.mapWithIndex Tuple experiences
+        pure $ all_success $ held <#> \followed ->
+          (Array.length followed.decisions <= historySlots && followed.settled.before >= followed.step - historySlots)
+            <?> show followed
+    }
   , { name: "Episode: other seats' plays move the game on without teaching anything"
-    , test: quick_check 100 $ followedGen <#> \followed ->
-        assertEquals
-          (observe { step: followed.step + 1, seat: Just followed.seat, over: false } $ Followed followed)
-          { episode: Followed followed { step = followed.step + 1 }, conclusion: Nothing }
+    , test: quick_check 200 $ followedGen <#> \followed ->
+        case observe { step: followed.step + 1, seat: Just followed.seat, over: false } $ Followed followed of
+          { episode: Followed moved, conclusion: Nothing } -> all_success
+            [ assertEquals moved.step (followed.step + 1)
+            , assertEquals moved.seat followed.seat
+            , assertEquals (lessonOf moved) (lessonOf followed)
+            ]
+          moved -> Failed $ "Not followed: " <> show moved
     }
   , { name: "Episode: showing the same state again changes nothing"
-    , test: quick_check 100 $ followedGen <#> \followed ->
+    , test: quick_check 200 $ followedGen <#> \followed ->
         assertEquals
           (observe { step: followed.step, seat: Just followed.seat, over: false } $ Followed followed)
           { episode: Followed followed, conclusion: Nothing }
@@ -723,13 +744,40 @@ episode_tests =
   , { name: "Episode: undoing drops the decisions made since the state returned to, and no others"
     , test: quick_check 300 do
         followed <- followedGen
-        step <- chooseInt 0 followed.step
+        step <- chooseInt followed.settled.before followed.step
         pure $ assertEquals
           (observe { step, seat: Just followed.seat, over: false } $ Followed followed)
           { episode: Followed followed
               { step = step, decisions = Array.filter (_.step >>> (_ < step)) followed.decisions }
           , conclusion: Nothing
           }
+    }
+  , { name: "Episode: a long game undone as far as Undo reaches is learned from the plays that stood"
+    , test: quick_check 200 do
+        seat <- chooseInt 0 3
+        steps <- chooseInt 1 40
+        experiences <- vectorOf steps experienceGen
+        back <- chooseInt 1 (min steps (historySlots - 1))
+        replayed <- experienceGen
+        let
+          step = steps - back
+          reached = Array.foldl (\{ episode } -> played seat episode) (begunAt seat)
+            $ Array.mapWithIndex Tuple experiences
+          undone = observe { step, seat: Just seat, over: false } reached.episode
+          ended = observe { step: step + 1, seat: Just seat, over: true }
+            $ record { step, seat } replayed undone.episode
+        pure $ assertEquals ended.conclusion
+          (Just $ Learned { seat, experience: foldl (<>) mempty $ Array.snoc (Array.take step experiences) replayed })
+    }
+  , { name: "Episode: undoing further back than Undo reaches ends the following, and the game then says why"
+    , test: quick_check 200 do
+        followed <- followedGen <#> \followed -> followed
+          { step = followed.step + 2, settled = followed.settled { before = followed.settled.before + 2 } }
+        step <- chooseInt 1 (followed.settled.before - 1)
+        over <- elements $ NEA.cons' true [ false ]
+        pure $ assertEquals
+          (observe { step, seat: Just followed.seat, over } $ Followed followed)
+          (stopped over RewoundPastUndo)
     }
   , { name: "Episode: a game replayed after an undo is learned from the plays that stood"
     , test: quick_check 200 do
@@ -742,7 +790,7 @@ episode_tests =
           afterUndo = (at 1 false $ record { step: 1, seat } undone $ (at 1 false $ record { step: 0, seat } kept $ (at 0 false NothingSeen).episode).episode).episode
         pure $ assertEquals
           (at 2 true $ record { step: 1, seat } replayed afterUndo).conclusion
-          (Just $ Learned { seat, experience: foldMap identity [ kept, replayed ] })
+          (Just $ Learned { seat, experience: kept <> replayed })
     }
   , { name: "Episode: skipped plays or a change of seat end the following, and the game then says which"
     , test: quick_check 300 do
@@ -799,7 +847,8 @@ episode_tests =
   , { name: "Episode: a followed game the Learning Bot decided nothing in isn't learned"
     , test: quick_check 100 $ followedGen <#> \followed ->
         assertEquals
-          (observe { step: followed.step, seat: Just followed.seat, over: true } $ Followed followed { decisions = [] })
+          (observe { step: followed.step, seat: Just followed.seat, over: true }
+            $ Followed followed { settled { plays = 0, experience = mempty }, decisions = [] })
           (stopped true NothingDecided)
     }
   , { name: "Episode: resetting the bot's learning ends the following of a game it has decided in"
@@ -808,7 +857,9 @@ episode_tests =
         gap <- gapGen
         pure $ all_success
           [ assertEquals (forget $ Followed followed)
-              $ if Array.null followed.decisions then Followed followed else Unfollowed ForgotMidGame
+              $ if Array.null followed.decisions && followed.settled.plays == 0
+                then Followed followed
+                else Unfollowed ForgotMidGame
           , assertEquals (forget $ Unfollowed gap) (Unfollowed gap)
           , assertEquals (forget NothingSeen) NothingSeen
           ]
@@ -820,6 +871,15 @@ episode_tests =
         , assertEquals (Array.head told) (Just "The Learning Bot learned from this game.")
         ]
     }
+  , { name: "Property: an episode reads back from JSON as it was written"
+    , test: quick_check 300 $ episodeGen <#> \episode ->
+        assertEquals (readJson (writeJson episode)) (Right episode)
+    }
+  , { name: "Episode: JSON no version of Domination writes isn't read as an episode"
+    , test: pure $ all_success $
+        [ "{}", "{\"seen\":true}", "{\"unfollowed\":\"Bored\"}", "[]", "null" ] <#> \json ->
+          isLeft (readJson json :: Either String Episode) <?> json
+    }
   ]
   where
     stopped over gap =
@@ -828,9 +888,24 @@ episode_tests =
       else { episode: Unfollowed gap, conclusion: Nothing }
     reports = [ Counted ] <> (NotCounted <$> gaps)
     told = describe <$> reports
+    begunAt seat = observe { step: 0, seat: Just seat, over: false } NothingSeen
+    played seat episode (Tuple step experience) = observe
+      { step: step + 1, seat: Just seat, over: false }
+      (record { step, seat } experience episode)
+    playedThrough seat experiences =
+      let
+        reached = Array.foldl (\{ episode } -> played seat episode) (begunAt seat)
+          $ Array.mapWithIndex Tuple experiences
+      in
+        observe { step: Array.length experiences, seat: Just seat, over: true } reached.episode
+    following = case _ of
+      Followed followed -> Just followed
+      _ -> Nothing
+    lessonOf followed =
+      (observe { step: followed.step, seat: Just followed.seat, over: true } $ Followed followed).conclusion
 
 gaps :: Array Gap
-gaps = [ JoinedLate, SkippedPlays, ChangedSeats, ForgotMidGame, NothingDecided ]
+gaps = [ JoinedLate, SkippedPlays, ChangedSeats, ForgotMidGame, NothingDecided, RewoundPastUndo ]
 
 gapGen :: Gen Gap
 gapGen = elements $ NEA.cons' JoinedLate gaps
@@ -848,20 +923,90 @@ experienceGen = do
   draw <- drawGen
   pure (decideWith blankModel options draw).experience
 
--- | A game followed to `step`, the bot having decided at some earlier steps.
-followedGen :: Gen { step :: Int, seat :: Int, decisions :: Array { step :: Int, experience :: Experience } }
+-- | A game followed to `step`, the bot having decided at some earlier
+-- | steps, those before Undo's reach settled.
+followedGen :: Gen Following
 followedGen = do
-  step <- chooseInt 0 10
+  step <- chooseInt 0 30
   seat <- chooseInt 0 3
+  before <- chooseInt (max 0 (step - historySlots)) step
   decided <- traverse (\decisionStep -> { step: decisionStep, experience: _ } <$> experienceGen)
-    $ Array.filter (\decisionStep -> decisionStep `mod` 2 == seat `mod` 2) $ Array.range 0 (step - 1)
-  pure { step, seat, decisions: if step == 0 then [] else decided }
+    $ Array.filter (\decisionStep -> decisionStep `mod` 2 == seat `mod` 2 && decisionStep < step) $ Array.range 0 step
+  let { yes, no } = Array.partition (_.step >>> (_ < before)) decided
+  pure
+    { step
+    , seat
+    , settled: { before, plays: Array.length yes, experience: foldl (<>) mempty $ _.experience <$> yes }
+    , decisions: no
+    }
 
 episodeGen :: Gen Episode
 episodeGen = do
   followed <- followedGen
   gap <- gapGen
   elements $ NEA.cons' NothingSeen [ Followed followed, Unfollowed gap ]
+
+-- ── Checkpoints ──
+
+checkpoint_tests :: Array EffectTest
+checkpoint_tests =
+  [ { name: "Checkpoint: a page following no game has its room keep nothing"
+    , test: quick_check 100 $ shownGen <#> \shown ->
+        assertEquals (checkpoint shown NothingSeen) Idle
+    }
+  , { name: "Property: a page reloaded at the state it saved at takes the game up where it was left"
+    , test: quick_check 300 do
+        shown <- shownGen
+        episode <- episodeGen
+        pure $ assertEquals
+          (resume shown <$> readJson (writeJson $ checkpoint shown episode))
+          (Right episode)
+    }
+  , { name: "Property: a checkpoint is taken up at no other step, game state, or count of games learned"
+    , test: quick_check 300 do
+        shown <- shownGen
+        episode <- episodeGen
+        elsewhere <- elements $ NEA.cons'
+          (shown { step = shown.step + 1 })
+          [ shown { gamesLearned = shown.gamesLearned + 1 }
+          , shown { game = if shown.game == table then acting else table }
+          ]
+        pure $ all_success
+          [ assertEquals (resume elsewhere $ checkpoint shown episode) NothingSeen
+          , assertEquals (resume shown Idle) NothingSeen
+          ]
+    }
+  , { name: "Checkpoint: a game state is told apart from others, and known again after a round trip through JSON"
+    , test: pure $ all_success
+        [ assertEquals (Array.length $ Array.nubEq $ fingerprint <$> games) (Array.length games)
+        , assertEquals (map fingerprint <$> traverse (readJson <<< writeJson) games) (Right $ fingerprint <$> games)
+        ]
+    }
+  , { name: "Checkpoint: one saved under another model schema isn't read"
+    , test: quick_check 100 $ shownGen <#> \shown ->
+        let
+          saved = writeJson $ checkpoint shown $ begun 0
+          other = String.replace (String.Pattern $ "\"schema\":" <> show Learning.schema) (String.Replacement "\"schema\":0") saved
+        in
+          all_success
+            [ isLeft (readJson other :: Either String Checkpoint) <?> other
+            , (other /= saved) <?> saved
+            ]
+    }
+  , { name: "Storage: the Learning Bot's game is kept in the room it is played in"
+    , test: pure $ all_success
+        [ assertEquals (printKey $ InRoom GlobalRoom LearnerCheckpoint) "learning_checkpoint"
+        , assertEquals (parseKey "learning_checkpoint") (Just $ InRoom GlobalRoom LearnerCheckpoint)
+        ]
+    }
+  ]
+  where
+    games = [ table, acting, buying, poor, choosing, attacked ]
+    shownGen = do
+      step <- chooseInt 0 60
+      game <- elements $ NEA.cons' table [ acting, buying, poor, choosing, attacked ]
+      gamesLearned <- chooseInt 0 1000
+      pure { step, game, gamesLearned }
 
 -- ── Roster ──
 
