@@ -19,13 +19,15 @@ import Data.Lens (lens')
 import Data.Lens.Lens (Lens', Lens)
 import Data.Lens.Record (prop)
 import Data.Lens.Setter ((%~))
-import Data.Array (deleteAt, length, snoc)
+import Data.Array (deleteAt, elem, length, snoc)
 import Data.Maybe (Maybe(..), maybe)
 import Type.Proxy (Proxy(..))
 import Data.Tuple (Tuple(..))
 import Effect.Aff (Milliseconds(..))
 import Domination.Capability.Broadcast.WebSocket (WebSocketBroadcaster)
-import Domination.Data.AI.Strategy (Strategy)
+import Domination.Data.AI.Learning (Model, initialModel)
+import Domination.Data.AI.Learning.Episode (Report)
+import Domination.Data.AI.Strategy (Strategy(..))
 import Domination.Data.BugForm (prefilledUrl)
 import Domination.Data.Card (Card, CardSpec(..))
 import Domination.Data.Notices (Notices, noNotices)
@@ -124,7 +126,20 @@ type AppState =
   , failedSaves :: FailedSaves
   , databaseFault :: Maybe DatabaseFault
   , problemLink :: String
+  , learning :: Learning
   }
+
+-- | `model`: what the Learning Bot has learned on this device.
+-- | `confirmingReset`: a reset waiting for its second tap.
+-- | `lastGame`: what became of the last game this page saw the bot finish.
+type Learning =
+  { model :: Model
+  , confirmingReset :: Boolean
+  , lastGame :: Maybe Report
+  }
+
+knowing :: Model -> Learning
+knowing model = { model, confirmingReset: false, lastGame: Nothing }
 
 _card :: Lens' CardSpec Card
 _card = lens' f
@@ -284,6 +299,7 @@ newApp =
   , failedSaves: Map.empty
   , databaseFault: Nothing
   , problemLink: prefilledUrl ""
+  , learning: knowing initialModel
   }
 
 newConfig :: Config
@@ -340,11 +356,19 @@ normalizeRoster roster = roster
   where
     playerCount = max (length roster.botStrategies + one) roster.nextPlayerCount
 
+-- | One Learning Bot at a table: its games teach the one model this device
+-- | keeps, from the one seat it played them in.
+canAddBot :: Strategy -> Array Strategy -> Boolean
+canAddBot strategy seated = not $ strategy == Learning && Learning `elem` seated
+
 addBot :: forall r. Strategy -> Roster r -> Roster r
-addBot strategy roster = normalizeRoster roster
-  { botStrategies = snoc roster.botStrategies strategy
-  , nextPlayerCount = roster.nextPlayerCount + one
-  }
+addBot strategy roster =
+  if canAddBot strategy roster.botStrategies
+  then normalizeRoster roster
+    { botStrategies = snoc roster.botStrategies strategy
+    , nextPlayerCount = roster.nextPlayerCount + one
+    }
+  else roster
 
 removeBot :: forall r. Int -> Roster r -> Roster r
 removeBot botIndex roster = maybe roster

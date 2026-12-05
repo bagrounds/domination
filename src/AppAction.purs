@@ -50,6 +50,9 @@ data AppAction
   | AddBot Strategy
   | RemoveBot Int
   | WriteBotDelay Int
+  | AskToResetLearning
+  | CancelLearningReset
+  | ResetLearning
   | SwitchSettingsTab SettingsTab
   | CopyBugReport
   | ClearDebugLog

@@ -1186,6 +1186,35 @@ button span,
   padding: 0.5em 0;
 }
 
+.learning-bot {
+  padding: 0.5em;
+  margin: 0.5em 0;
+  border: 1px solid #444;
+  border-radius: 4px;
+}
+
+.learning-bot label {
+  display: block;
+  font-weight: bold;
+  font-size: 1.1em;
+}
+
+.learning-bot p {
+  margin: 0.3em 0;
+}
+
+.learning-bot button {
+  margin-right: 0.5em;
+}
+
+.learning-report {
+  margin: 1em 0 0;
+  padding: 0.5em;
+  border: 1px solid #484;
+  border-radius: 4px;
+  text-align: center;
+}
+
 .bot-delay label {
   display: block;
   margin-bottom: 0.3em;

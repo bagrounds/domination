@@ -71,6 +71,7 @@ import Test.Backoff (backoff_tests)
 import Test.BugForm (bug_form_tests)
 import Test.Problem (problem_tests)
 import Test.Chat (chat_tests)
+import Test.LearningBot (learning_bot_tests)
 import Test.LogicalClock (logical_clock_tests)
 import Test.Resync (resync_tests)
 import Test.Mailbox (mailbox_tests)
@@ -109,6 +110,7 @@ main = do
   reaction_results <- run_effect_section "Reaction System" reaction_tests
   property_results <- run_effect_section "Property-Based Tests" property_tests
   ai_results <- run_effect_section "AI Bot Tests" ai_tests
+  learning_results <- run_effect_section "Learning Bot" learning_bot_tests
   room_results <- run_effect_section "Rooms" room_tests
   retheme_results <- run_effect_section "Re-theming" retheme_tests
   backoff_results <- run_effect_section "Reconnect Backoff" backoff_tests
@@ -124,7 +126,8 @@ main = do
   runAff_ (either throwException pure) do
     database_results <- run_aff_section "Game Database" room_store_tests
     liftEffect $ report
-      [ results, simulation_results, play_results, property_results, reaction_results, ai_results, room_results
+      [ results, simulation_results, play_results, property_results, reaction_results, ai_results
+      , learning_results, room_results
       , retheme_results, backoff_results, mailbox_results, clock_results, resync_results, chat_results
       , bug_form_results, problem_results, standings_results, storage_results, record_results, database_results
       ]
@@ -2784,7 +2787,7 @@ roster_tests =
   , { name: "Property: removing a just-added bot restores the roster"
     , test: quick_check 300 do
         roster <- arbitrary_roster
-        strategy <- elements $ NEA.cons' BigMoney [ Random ]
+        strategy <- elements $ NEA.cons' BigMoney [ Random, Learning ]
         let
           botCount = Array.length roster.botStrategies
           roundTrip = AppState.removeBot botCount $ AppState.addBot strategy roster
@@ -2798,7 +2801,7 @@ arbitrary_roster = foldl (#) newConfig <$> arrayOf roster_edit
 roster_edit :: Gen (Config -> Config)
 roster_edit = do
   n <- chooseInt (-2) 7
-  strategy <- elements $ NEA.cons' BigMoney [ Random ]
+  strategy <- elements $ NEA.cons' BigMoney [ Random, Learning ]
   elements $ NEA.cons' (AppState.addBot strategy)
     [ AppState.removeBot n
     , AppState.setPlayerCount n
@@ -3437,7 +3440,7 @@ bot_name_tests =
     }
   , { name: "allStrategies contains BigMoney and Random"
     , test: pure $ assert_true "should have both strategies"
-      $ allStrategies == [ BigMoney, Random ]
+      $ Array.elem BigMoney allStrategies && Array.elem Random allStrategies
     }
   ]
 

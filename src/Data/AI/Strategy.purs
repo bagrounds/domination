@@ -12,6 +12,7 @@ import Data.Show.Generic (genericShow)
 data Strategy
   = BigMoney
   | Random
+  | Learning
 
 derive instance genericStrategy :: Generic Strategy _
 derive instance eqStrategy :: Eq Strategy
@@ -29,6 +30,7 @@ instance decodeJsonStrategy :: DecodeJson Strategy where
 botName :: Strategy -> String
 botName BigMoney = "Big Money Bot"
 botName Random = "Random Bot"
+botName Learning = "Learning Bot"
 
 allStrategies :: Array Strategy
-allStrategies = [ BigMoney, Random ]
+allStrategies = [ BigMoney, Random, Learning ]

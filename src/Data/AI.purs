@@ -10,9 +10,11 @@ module Domination.Data.AI
   , choiceResolutions
   , combinations
   , findBotToAct
+  , generateBotDecision
   , generateBotPlay
   , generatePlay
   , isProgressingPlay
+  , learnerSeat
   , selectionSizes
   ) where
 
@@ -23,14 +25,19 @@ import Control.Monad.Error.Class (class MonadError, throwError)
 import Control.Monad.Except.Trans (ExceptT, runExceptT)
 import Data.Array (filter, findIndex, length, mapWithIndex, sortBy, (..))
 import Data.Array as Array
-import Data.Array.NonEmpty (index) as NEA
+import Data.Array.NonEmpty as NEA
 import Data.Either (Either(..), either)
-import Data.Maybe (Maybe(..), maybe)
+import Data.Foldable (maximum)
+import Data.Function (on)
+import Data.Maybe (Maybe(..), fromMaybe, maybe)
 import Data.Ord (abs, comparing)
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..), fst, snd)
+import Data.Unfoldable (replicateA)
 import Domination.Capability.Log (class Log, log)
 import Domination.Capability.Random (class Random, randomBoolean, randomElement, randomIntBetween, shuffle)
+import Domination.Data.AI.Learning (Decision, Model, decide, initialModel)
+import Domination.Data.AI.Learning.Features (features)
 import Domination.Data.AI.Strategy (Strategy(..), botName)
 import Domination.Data.Card (Card)
 import Domination.Data.Card as Card
@@ -90,6 +97,10 @@ botLabel :: Bot -> String
 botLabel { playerIndex, strategy } =
   botName strategy <> " (Player " <> show (playerIndex + 1) <> ")"
 
+-- | The seat of the Learning Bot, when one is playing.
+learnerSeat :: Array Bot -> Maybe Int
+learnerSeat = map _.playerIndex <<< Array.find (_.strategy >>> eq Learning)
+
 generatePlay
   :: forall m
   . MonadError String m
@@ -98,18 +109,39 @@ generatePlay
   => Bot
   -> Game
   -> m Play
-generatePlay bot game = do
+generatePlay bot game = _.chosen <$> generateDecision initialModel bot game
+
+-- | The bot's next play, and what making it teaches a bot that learns. The
+-- | Learning Bot samples from the model's policy over every candidate the
+-- | rules accept; the other bots take the first one.
+generateDecision
+  :: forall m
+  . MonadError String m
+  => Random m
+  => Log m
+  => Model
+  -> Bot
+  -> Game
+  -> m (Decision Play)
+generateDecision model bot game = do
   candidates <- candidatePlays bot game
-  chosen <- findM (isProgressingPlay game) candidates
-  maybe (noLegalPlay candidates >>= throwError) (logChoice bot) chosen
+  decision <- case bot.strategy of
+    Learning -> Array.filterA (isProgressingPlay game) (Array.nubEq candidates)
+      >>= NEA.fromArray >>> traverse (decide model <<< map withFeatures)
+    _ -> map scripted <$> findM (isProgressingPlay game) candidates
+  maybe (noLegalPlay bot game candidates >>= throwError) (logChoice bot) decision
   where
-    noLegalPlay candidates = do
-      verdicts <- traverse (playVerdict game) candidates
-      pure $ botLabel bot
-        <> " found no legal play among "
-        <> show (length candidates)
-        <> " candidates: "
-        <> Array.intercalate "; " verdicts
+    withFeatures play = { option: play, features: features game play }
+    scripted play = { chosen: play, experience: mempty }
+
+noLegalPlay :: forall m. Random m => Bot -> Game -> Array Play -> m String
+noLegalPlay bot game candidates = do
+  verdicts <- traverse (playVerdict game) candidates
+  pure $ botLabel bot
+    <> " found no legal play among "
+    <> show (length candidates)
+    <> " candidates: "
+    <> Array.intercalate "; " verdicts
 
 playVerdict :: forall m. Random m => Game -> Play -> m String
 playVerdict game play = describe <$> dryRun (Engine.makePlay play game)
@@ -120,11 +152,22 @@ playVerdict game play = describe <$> dryRun (Engine.makePlay play game)
         | game' == game -> show play <> " made no progress"
         | otherwise -> show play <> " is legal"
 
-logChoice :: forall m. Log m => Bot -> Play -> m Play
-logChoice bot play = do
-  log $ botLabel bot <> " chose " <> show play
-  pure play
+logChoice :: forall m. Log m => Bot -> Decision Play -> m (Decision Play)
+logChoice bot decision = do
+  log $ botLabel bot <> " chose " <> show decision.chosen
+  pure decision
 
+generateBotDecision
+  :: forall m
+  . Random m
+  => Log m
+  => Model
+  -> Bot
+  -> Game
+  -> m (Either String (Decision Play))
+generateBotDecision model bot game = runExceptT $ generateDecision model bot game
+
+-- | A Learning Bot asked without its model plays as if untrained.
 generateBotPlay
   :: forall m
   . Random m
@@ -185,12 +228,11 @@ actionPlays
   -> m (Array Play)
 actionPlays strategy playerIndex player = case strategy of
   BigMoney -> pure []
-  Random -> shuffle $ playCard <$> actionCardIndices
+  Random -> shuffle $ playCard <<< fst <$> actionCards
+  Learning -> pure $ playCard <<< fst <$> Array.nubByEq (eq `on` (snd >>> _.name)) actionCards
   where
     playCard cardIndex = PlayCard { playerIndex, cardIndex }
-    actionCardIndices = map fst
-      $ filter (snd >>> Card.isAction)
-      $ mapWithIndex Tuple player.hand
+    actionCards = filter (snd >>> Card.isAction) $ mapWithIndex Tuple player.hand
 
 purchasePlays
   :: forall m
@@ -203,6 +245,7 @@ purchasePlays
 purchasePlays strategy playerIndex game player = case strategy of
   BigMoney -> pure $ purchase <$> Array.fromFoldable bigMoneyStackIndex
   Random -> shuffle $ purchase <$> nonEmptyStackIndices
+  Learning -> pure $ purchase <$> nonEmptyStackIndices
   where
     purchase stackIndex = Purchase { playerIndex, stackIndex }
     bigMoneyStackIndex = do
@@ -269,6 +312,7 @@ reactionPlays strategy playerIndex player =
     preferredReactions = case strategy of
       BigMoney -> pure $ filter (eq BlockAttack) reactions
       Random -> shuffle reactions
+      Learning -> pure reactions
 
 choiceResolutions
   :: forall m
@@ -336,6 +380,7 @@ arrange :: forall m a. Random m => Eq a => Strategy -> Array a -> m (Array a)
 arrange = case _ of
   BigMoney -> pure
   Random -> shuffle
+  Learning -> pure
 
 gainableCardNames
   :: forall m
@@ -351,6 +396,7 @@ gainableCardNames strategy cardFilter game = map _.name <$> ordered
     ordered = case strategy of
       BigMoney -> pure $ sortBy (comparing bigMoneyGainPriority) gainable
       Random -> shuffle gainable
+      Learning -> pure gainable
 
 bigMoneyGainPriority :: Card -> Tuple Boolean Int
 bigMoneyGainPriority card = Tuple (not $ Card.isTreasure card) (negate card.cost)
@@ -363,8 +409,11 @@ cardSelections
   -> Filter
   -> Array Card
   -> m (Array (Array Int))
-cardSelections strategy constraint cardFilter cards =
-  map (\size -> Array.sort $ Array.take size ordering) <$> sizes
+cardSelections strategy constraint cardFilter cards = case strategy of
+  BigMoney -> pure $ leastValuable
+    <$> sortBy (comparing (\size -> abs (size - junkCount))) allowedSizes
+  Random -> map leastValuable <$> shuffle allowedSizes
+  Learning -> variedSelections allowedSizes eligible
   where
     eligible = filter (snd >>> Card.passFilter cardFilter)
       $ mapWithIndex Tuple cards
@@ -372,9 +421,50 @@ cardSelections strategy constraint cardFilter cards =
       { pileSize: length cards, eligible: length eligible }
     junkCount = length $ filter (snd >>> isJunk) eligible
     ordering = map fst $ sortBy (comparing (snd >>> keepPriority)) eligible
-    sizes = case strategy of
-      BigMoney -> pure $ sortBy (comparing (\size -> abs (size - junkCount))) allowedSizes
-      Random -> shuffle allowedSizes
+    leastValuable size = Array.sort $ Array.take size ordering
+
+-- | Selections that differ in the cards they name, since copies of a card
+-- | are interchangeable: every one when the cards are few, a random sample
+-- | otherwise, and never more than `selectionLimit`. Selecting nothing,
+-- | where allowed, is always among them.
+variedSelections
+  :: forall m
+  . Random m
+  => Array Int
+  -> Array (Tuple Int Card)
+  -> m (Array (Array Int))
+variedSelections allowedSizes eligible =
+  map (Array.sort <<< map fst) <$> (withinLimit <<< distinct =<< selections)
+  where
+    sizes = Array.nub $ min (length eligible) <$> allowedSizes
+    largest = fromMaybe zero $ maximum sizes
+    interchangeable = Array.groupAllBy (comparing cardName) eligible
+      >>= NEA.take largest
+    selections =
+      if length interchangeable <= exhaustiveSelectionLimit
+      then pure $ sizes >>= flip combinations interchangeable
+      else append nothingWhereAllowed <$> replicateA selectionSamples sampled
+    nothingWhereAllowed = filter (eq zero) sizes $> []
+    sampled = Array.take
+      <$> (fromMaybe zero <$> randomElement sizes)
+      <*> shuffle interchangeable
+    distinct = Array.nubByEq (eq `on` (map cardName >>> Array.sort))
+    withinLimit selected =
+      if length selected <= selectionLimit
+      then pure selected
+      else keepPass (Array.partition Array.null selected)
+    keepPass { yes: pass, no: others } =
+      append pass <<< Array.take (selectionLimit - length pass) <$> shuffle others
+    cardName = snd >>> _.name
+
+selectionLimit :: Int
+selectionLimit = 32
+
+exhaustiveSelectionLimit :: Int
+exhaustiveSelectionLimit = 8
+
+selectionSamples :: Int
+selectionSamples = 64
 
 selectionSizes :: Constraint.Constraint -> { pileSize :: Int, eligible :: Int } -> Array Int
 selectionSizes constraint { pileSize, eligible } = case constraint of
