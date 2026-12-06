@@ -11,6 +11,7 @@ module Domination.UI.Domination.GameEvent where
 
 import Data.Maybe (Maybe)
 import Domination.Data.AI.Learning (Lesson)
+import Domination.Data.AI.Learning.Checkpoint (Checkpoint)
 import Domination.Data.AI.Learning.Episode (Gap)
 import Domination.Data.Game (Game)
 import Domination.Data.Play (Play)
@@ -26,3 +27,4 @@ data GameEvent
   | ProblemOccurred Problem
   | GameLearned Lesson
   | GameNotLearned Gap
+  | SaveCheckpoint Checkpoint

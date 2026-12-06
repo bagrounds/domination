@@ -34,7 +34,7 @@ import Domination.Data.Room (Room(..), roomCode, scopedKey, unRoomCode)
 import Domination.Data.Undo (historySlot, historySlots)
 
 -- | State saved separately for each room.
-data RoomKey = CurrentGame | UndoStep Int | Chat | MailboxSync | GameVersion
+data RoomKey = CurrentGame | UndoStep Int | Chat | MailboxSync | GameVersion | LearnerCheckpoint
 
 -- | State saved once per browser, whatever the room.
 data DeviceKey
@@ -98,6 +98,7 @@ roomKeyName = case _ of
   Chat -> "chat"
   MailboxSync -> "mailbox_sync"
   GameVersion -> "game_version"
+  LearnerCheckpoint -> "learning_checkpoint"
 
 deviceKeyName :: DeviceKey -> String
 deviceKeyName = case _ of
@@ -142,7 +143,7 @@ splitAtSlash text = do
   pure { before: String.take at text, after: String.drop (at + 1) text }
 
 parseRoomKey :: String -> Maybe RoomKey
-parseRoomKey name = find ((_ == name) <<< roomKeyName) [ CurrentGame, Chat, MailboxSync, GameVersion ]
+parseRoomKey name = find ((_ == name) <<< roomKeyName) [ CurrentGame, Chat, MailboxSync, GameVersion, LearnerCheckpoint ]
   <|> (stripPrefix (Pattern undoPrefix) name >>= parseUndoSlot)
 
 parseUndoSlot :: String -> Maybe RoomKey
@@ -196,6 +197,10 @@ describeRoomKey = case _ of
   GameVersion ->
     { label: "Game version"
     , consequence: "Sync bookkeeping is rebuilt from the next game received."
+    }
+  LearnerCheckpoint ->
+    { label: "Learning Bot's game"
+    , consequence: "The Learning Bot doesn't learn from the game in progress in this room."
     }
 
 describeDeviceKey :: DeviceKey -> KeyDescription

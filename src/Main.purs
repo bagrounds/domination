@@ -73,11 +73,12 @@ import Domination.UI.Css as Css
 import Domination.UI.DomSlot (Area(..), DomSlot(..))
 import Domination.Data.AI.Learning (gamesLearned, initialModel, learn)
 import Domination.Data.AI.Learning.Episode (Report(..), describe)
+import Domination.Data.AI.Learning.Checkpoint (Checkpoint(..))
 import Domination.UI.Domination (GameQuery(..))
 import Domination.UI.Domination as Domination
 import Domination.UI.Domination.ActiveState (_playerIndex)
 import Domination.UI.Domination.ActiveState as ActiveState
-import Domination.UI.Domination.GameEvent (GameEvent(GameLearned, GameNotLearned, NewState, SaveGame, Undo))
+import Domination.UI.Domination.GameEvent (GameEvent(GameLearned, GameNotLearned, NewState, SaveCheckpoint, SaveGame, Undo))
 import Domination.UI.Domination.GameEvent as GameEvent
 import Domination.UI.Domination.ActiveState (ActiveState)
 import Domination.UI.Icons as Icons
@@ -475,6 +476,7 @@ handleAction audioContext = case _ of
     H.modify_ $ _mailbox %~ _ { outbox = toGameMessage <$> restored, version = version }
     when (isGameRoom room && isNothing restored) $ H.modify_
       $ (_showMenu .~ true) >>> (_settingsTab .~ GameSetupTab)
+    resumeLearning
     configureBots
     log "Initialize: done loading game..."
 
@@ -770,6 +772,10 @@ handleAction audioContext = case _ of
       saveLearningModel
       tellOfLastGame Counted
     GameNotLearned gap -> tellOfLastGame $ NotCounted gap
+    -- The game goes on whether or not the checkpoint could be saved.
+    SaveCheckpoint saved -> do
+      room <- H.gets _.room
+      save (InRoom room LearnerCheckpoint) saved >>= reportSaveFailure
   ProblemOccurred problem -> reportProblem problem
   DismissProblem -> do
     H.modify_ \st -> st { notices = dismiss st.notices }
@@ -889,7 +895,10 @@ handleAction audioContext = case _ of
       (loaded :: Either LoadError ActiveState) <- load
         $ InRoom room $ undoStep (i - 1)
       case undoOutcome { i, failedSaves } loaded of
-        Restore saved -> applySaved saved >>= shareGame
+        Restore saved -> do
+          restored <- applySaved saved
+          saveGame restored
+          shareGame restored
         NothingToUndo -> log "Refused: Undo: there is no earlier step"
         OutsideHistory -> log $ "Refused: Undo: step " <> show (i - 1)
           <> " is not in this device's history"
@@ -939,6 +948,16 @@ handleAction audioContext = case _ of
     useLearningModel model = do
       H.modify_ _ { learning { model = model } }
       queryGame $ UseLearningModel model
+    -- Taken up once the Learning Bot is seated at the restored game.
+    resumeLearning = do
+      room <- H.gets _.room
+      loaded <- load $ InRoom room LearnerCheckpoint
+      saved <- case loaded of
+        Left e -> do
+          log $ "Initialize: no usable learning checkpoint. " <> printLoadError e
+          pure Idle
+        Right saved -> pure saved
+      queryGame $ ResumeLearning saved
     -- The game goes on whether or not the model could be saved.
     saveLearningModel =
       H.gets _.learning.model >>= save (OnDevice LearningModel) >>= reportSaveFailure

@@ -20,6 +20,7 @@ module Domination.Data.AI.Learning
   , learn
   , likelihoods
   , reward
+  , schema
   , startingFrom
   , verdictFor
   , weights
@@ -169,6 +170,8 @@ newtype Experience = Experience { direction :: Vector, decisions :: Int }
 
 derive newtype instance eqExperience :: Eq Experience
 derive newtype instance showExperience :: Show Experience
+derive newtype instance encodeJsonExperience :: EncodeJson Experience
+derive newtype instance decodeJsonExperience :: DecodeJson Experience
 
 instance semigroupExperience :: Semigroup Experience where
   append (Experience a) (Experience b) = Experience
