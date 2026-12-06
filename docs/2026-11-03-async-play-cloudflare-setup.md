@@ -19,12 +19,16 @@ credentials at all: it only needs the Worker's public URL.
 | `CLOUDFLARE_ACCOUNT_ID` | A 32-character hex ID for your account | Not really, but keep it with the token | GitHub Actions secret |
 | `CLOUDFLARE_API_TOKEN` | A token that may deploy Workers to your account | **Yes** | GitHub Actions secret |
 | Mailbox URL | `https://domination-mailbox.bagrounds.workers.dev` (deployed) | No (public) | Compiled into the client as the default |
+| VAPID public key | Public P-256 key for Web Push | No | GitHub Actions repository variable `VAPID_PUBLIC_KEY` |
+| VAPID private key | Signs Web Push requests | **Yes** | GitHub Actions repository secret `VAPID_PRIVATE_KEY` |
+| VAPID subject | Contact URI for the push service | No | GitHub Actions repository variable `VAPID_SUBJECT` |
 
 You do **not** need:
 - a domain name or DNS changes (`workers.dev` is enough),
 - a credit card or a paid plan (Durable Objects with SQLite storage are on the free plan),
 - KV, R2, D1 or any other Cloudflare product,
-- any key in the browser. The mailbox is a public URL, like the relay.
+- any private key in the browser. The VAPID public key is not secret and is returned by
+  the mailbox to subscribing clients.
 
 ## 2. Create the Account
 
@@ -123,7 +127,7 @@ The names must match exactly (upper case, underscores), because the workflow rea
 `secrets.CLOUDFLARE_API_TOKEN` and `secrets.CLOUDFLARE_ACCOUNT_ID`.
 
 You do not need to add anything to GitLab: production (`domination.fun`, GitLab Pages)
-only serves the client, and the client only needs the mailbox's public URL.
+only serves the client, which needs the mailbox URL and its public VAPID key.
 
 Secrets are not given to workflows triggered by pull requests from forks, so nobody
 outside the repository can deploy with your token.
@@ -151,7 +155,51 @@ https://domination-mailbox.bagrounds.workers.dev
 4. Later deploys run on pushes to `master` that change `mailbox/` or the workflow, and by
    hand: **Actions → Deploy Mailbox → Run workflow**.
 
-## 8. Deploying or Testing by Hand (Optional)
+## 8. Enable Web Push (Optional)
+
+Notifications are disabled until the Worker has a VAPID key pair. The private key stays in
+Cloudflare; the public key is returned by `/v1/push/public-key` for the browser to create a
+subscription.
+
+1. Generate a P-256 key pair locally with Node.js 22. Keep the output private; never commit
+   it or paste the private key into an issue or chat:
+
+   ```sh
+   node --input-type=module <<'NODE'
+   const pair = await crypto.subtle.generateKey(
+     { name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'])
+   const publicKey = Buffer.from(
+     await crypto.subtle.exportKey('raw', pair.publicKey)).toString('base64url')
+   const { d: privateKey } = await crypto.subtle.exportKey('jwk', pair.privateKey)
+   console.log(JSON.stringify({ publicKey, privateKey }, null, 2))
+   NODE
+   ```
+
+2. In **Settings → Secrets and variables → Actions**, add:
+   - repository **variable** `VAPID_PUBLIC_KEY`: the generated `publicKey`
+   - repository **secret** `VAPID_PRIVATE_KEY`: the generated `privateKey`
+   - repository **variable** `VAPID_SUBJECT`: a contact URI such as `mailto:webmaster@domination.fun`
+3. Run **Actions → Deploy Mailbox → Run workflow**, or push a change to `mailbox/`. The
+   workflow installs the public key and subject as Worker variables and, if the secret is
+   set, uploads the private signing key with `wrangler secret put`.
+4. Confirm the public key endpoint responds with the generated public key:
+
+   ```sh
+   curl -i https://domination-mailbox.bagrounds.workers.dev/v1/push/public-key
+   ```
+
+   Without a valid key pair the endpoint returns `503`, and the game continues to work
+   without notification controls.
+5. To test locally, create `mailbox/.dev.vars` with the same three values. This file is
+   ignored by Git. Run `cd mailbox && npm run dev`.
+
+Web Push subscriptions are opt-in per private room and device. The Worker sends a generic
+room-update nudge to every registered subscription only after it accepts a mailbox update;
+it never parses or sends game state or turn information. A room code is not an account or
+authorization boundary, so each room is limited to 32 subscriptions and endpoint hosts are
+restricted to common browser push services.
+
+## 9. Deploying or Testing by Hand (Optional)
 
 You never need the API token on your own machine:
 - **Local testing:** `cd mailbox && npx wrangler dev` runs the Worker and Durable Objects
@@ -159,7 +207,7 @@ You never need the API token on your own machine:
 - **Manual deploy:** `npx wrangler login` opens a browser to authorize Wrangler with your
   Cloudflare login. Then `cd mailbox && npx wrangler deploy`.
 
-## 9. Keeping It Safe and Free
+## 10. Keeping It Safe and Free
 
 - **If the token leaks:** open the API tokens page from step 5 and **Roll** or **Delete**
   it, then update `CLOUDFLARE_API_TOKEN` in GitHub. The token can only deploy Workers. It
@@ -169,7 +217,7 @@ You never need the API token on your own machine:
   start billing. The game then falls back to live play only (design §8).
 - **Usage:** **Workers & Pages → domination-mailbox → Metrics** shows requests and errors.
 
-## 10. Checklist
+## 11. Checklist
 
 - [x] Cloudflare account created and email confirmed
 - [x] `workers.dev` subdomain chosen (registered by the workflow: `bagrounds`)

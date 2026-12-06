@@ -22,7 +22,22 @@ const decodeBase64Url = value => {
   }
 }
 
-export const normalizePushSubscription = value => {
+const isValidP256Point = async bytes => {
+  try {
+    await crypto.subtle.importKey('raw', bytes, { name: 'ECDH', namedCurve: 'P-256' }, false, [])
+    return true
+  } catch {
+    return false
+  }
+}
+
+const encodeBase64Url = bytes =>
+  btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '')
+
+export const normalizePushSubscription = async value => {
   if (value === null || typeof value !== 'object') return null
   const { endpoint, expirationTime, keys } = value
   if (typeof endpoint !== 'string' || endpoint.length > 2048) return null
@@ -40,6 +55,7 @@ export const normalizePushSubscription = value => {
   const p256dh = decodeBase64Url(keys?.p256dh)
   const auth = decodeBase64Url(keys?.auth)
   if (p256dh?.byteLength !== 65 || p256dh[0] !== 4 || auth?.byteLength !== 16) return null
+  if (!await isValidP256Point(p256dh)) return null
   if (expirationTime !== null && expirationTime !== undefined
     && (typeof expirationTime !== 'number' || !Number.isFinite(expirationTime))) return null
 
@@ -50,19 +66,39 @@ export const normalizePushSubscription = value => {
   }
 }
 
-export const normalizeVapid = env => {
+export const normalizeVapid = async env => {
   const { VAPID_PUBLIC_KEY: publicKey, VAPID_PRIVATE_KEY: privateKey, VAPID_SUBJECT: subject } = env
   const publicKeyBytes = decodeBase64Url(publicKey)
   const privateKeyBytes = decodeBase64Url(privateKey)
   const validSubject = typeof subject === 'string'
     && (/^mailto:[^\s@]+@[^\s@]+$/.test(subject)
       || /^https:\/\/[^\s]+$/.test(subject))
-  return publicKeyBytes?.byteLength === 65
+  if (!(publicKeyBytes?.byteLength === 65
     && publicKeyBytes[0] === 4
     && privateKeyBytes?.byteLength === 32
-    && validSubject
-    ? { publicKey, privateKey, subject }
-    : null
+    && validSubject)) return null
+
+  try {
+    const publicCryptoKey = await crypto.subtle.importKey(
+      'raw', publicKeyBytes, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify'])
+    const privateCryptoKey = await crypto.subtle.importKey('jwk', {
+      kty: 'EC',
+      crv: 'P-256',
+      x: encodeBase64Url(publicKeyBytes.slice(1, 33)),
+      y: encodeBase64Url(publicKeyBytes.slice(33, 65)),
+      d: privateKey,
+      ext: true,
+      key_ops: ['sign'],
+    }, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign'])
+    const challenge = new TextEncoder().encode('domination-vapid-key-check')
+    const signature = await crypto.subtle.sign(
+      { name: 'ECDSA', hash: 'SHA-256' }, privateCryptoKey, challenge)
+    const matches = await crypto.subtle.verify(
+      { name: 'ECDSA', hash: 'SHA-256' }, publicCryptoKey, signature, challenge)
+    return matches ? { publicKey, privateKey, subject } : null
+  } catch {
+    return null
+  }
 }
 
 export const upsertPushSubscription = (subscriptions, subscription) => {

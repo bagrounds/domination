@@ -27,7 +27,7 @@ or preview the latest push at [bagrounds.github.io/domination](https://bagrounds
 * Play alone, or with as many friends as you can find
 * Private games: create a game in Settings → Game and share the invite link (`#room=<code>`)
 * In game chat and game log
-* Asynchronous play in game rooms: moves are kept in a free room mailbox (a Cloudflare Worker, `mailbox/`), so players who were offline catch up when they come back. Without a mailbox (the global room), games are versioned, so a device that comes back with an old game catches up instead of rewinding the others. Visible pages poll the mailbox and replace sockets that went silent, so a phone that slept catches up; a TLA+ model in `tla/` checks the sync algorithm (`tla/check`), and `e2e/` runs browser chaos tests against local servers ([design](docs/2026-11-03-async-play-design.md), [Cloudflare setup](docs/2026-11-03-async-play-cloudflare-setup.md))
+* Asynchronous play in game rooms: moves are kept in a free room mailbox (a Cloudflare Worker, `mailbox/`), so players who were offline catch up when they come back. Opt-in Web Push sends a generic update nudge to every subscribed device in the room. Without a mailbox (the global room), games are versioned, so a device that comes back with an old game catches up instead of rewinding the others. Visible pages poll the mailbox and replace sockets that went silent, so a phone that slept catches up; a TLA+ model in `tla/` checks the sync algorithm (`tla/check`), and `e2e/` runs browser chaos tests against local servers ([design](docs/2026-11-03-async-play-design.md), [Cloudflare setup](docs/2026-11-03-async-play-cloudflare-setup.md))
 * Re-theming form: propose new names for cards, card text and game terms in Settings → Rename, then copy the mapping to share it
 
 ## TODO
@@ -100,6 +100,12 @@ npm run build
 ### Test
 ```sh
 npm run test
+```
+
+Mailbox and notification unit tests:
+```sh
+cd mailbox && npm ci && npm test
+cd ../e2e && npm test
 ```
 
 Browser chaos tests of room sync (needs Chrome, or set `CHROME`; run `npm run bundle` first so `dist/app.js` exists):
@@ -232,4 +238,3 @@ Domination follows a modern, capability-based architecture pattern:
   - Connection state monitoring
 
 This architecture enables a fully distributed multiplayer game without requiring a central server, while maintaining type safety and pure functional programming principles throughout the codebase.
-

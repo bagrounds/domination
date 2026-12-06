@@ -2,11 +2,12 @@
 
 const CACHE_NAME = 'v0.44.0'
 const cacheAllowlist = [ CACHE_NAME ]
+const appScope = new URL(self.registration.scope)
 const urlsToCache = [
-  '/',
-  '/stylesheet.css',
-  '/app.js',
-  '/manifest.webmanifest',
+  appScope.href,
+  new URL('stylesheet.css', appScope).href,
+  new URL('app.js', appScope).href,
+  new URL('manifest.webmanifest', appScope).href,
   'https://cdnjs.cloudflare.com/ajax/libs/lz-string/1.4.4/lz-string.min.js',
 ]
 
@@ -69,28 +70,16 @@ self.addEventListener('push', event => {
   let payload
   try {
     payload = event.data?.json()
-  } catch {
-    return
-  }
-  if (!payload || !/^[a-z0-9]{1,32}$/.test(payload.room)) return
+  } catch {}
+  const room = typeof payload?.room === 'string' && /^[a-z0-9]{1,32}$/.test(payload.room)
+    ? payload.room
+    : null
 
-  event.waitUntil((async () => {
-    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
-    const roomHash = `#room=${payload.room}`
-    const roomIsFocused = windows.some(client =>
-      client.focused
-        && client.visibilityState === 'visible'
-        && new URL(client.url).origin === self.location.origin
-        && new URL(client.url).hash === roomHash)
-
-    if (roomIsFocused) return
-
-    await self.registration.showNotification('Domination', {
-      body: 'The game changed. Open Domination to check whose turn it is.',
-      tag: `domination-${payload.room}`,
-      data: { room: payload.room },
-    })
-  })())
+  event.waitUntil(self.registration.showNotification('Domination', {
+    body: 'The game changed. Open Domination to check whose turn it is.',
+    tag: room === null ? 'domination-update' : `domination-${room}`,
+    data: { room },
+  }))
 })
 
 self.addEventListener('notificationclick', event => {
@@ -99,7 +88,8 @@ self.addEventListener('notificationclick', event => {
   if (typeof room !== 'string' || !/^[a-z0-9]{1,32}$/.test(room)) return
 
   event.waitUntil((async () => {
-    const target = new URL(`/#room=${room}`, self.location.origin)
+    const target = new URL(self.registration.scope)
+    target.hash = `room=${room}`
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
     const existing = windows.find(client =>
       new URL(client.url).origin === self.location.origin)

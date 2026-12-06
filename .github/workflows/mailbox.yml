@@ -61,13 +61,27 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          VAPID_PUBLIC_KEY: ${{ vars.VAPID_PUBLIC_KEY || 'unconfigured' }}
+          VAPID_SUBJECT: ${{ vars.VAPID_SUBJECT || 'mailto:webmaster@domination.fun' }}
         run: |
           set -euo pipefail
-          npx wrangler deploy | tee deploy.log
+          npx wrangler deploy \
+            --var "VAPID_PUBLIC_KEY:$VAPID_PUBLIC_KEY" \
+            --var "VAPID_SUBJECT:$VAPID_SUBJECT" | tee deploy.log
           url=$(grep -oE 'https://[a-z0-9.-]+\.workers\.dev' deploy.log | head -n 1)
           test -n "$url"
           echo "url=$url" >> "$GITHUB_OUTPUT"
           echo "Mailbox URL: $url"
+
+      - name: Configure VAPID signing secret
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+        run: |
+          if [ -n "${VAPID_PRIVATE_KEY:-}" ]; then
+            printf '%s' "$VAPID_PRIVATE_KEY" | npx wrangler secret put VAPID_PRIVATE_KEY
+          fi
 
       - name: Smoke test
         env:
