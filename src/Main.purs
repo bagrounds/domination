@@ -55,7 +55,7 @@ import Domination.Data.Mailbox (Delivery(..), Dirty(..), PullOutcome(..), Settle
 import Domination.Data.Resync (Occasion(..), Reaction(..), clockAt, hiddenFor, initialMarks, reactions)
 import Domination.Data.Resync as Resync
 import Domination.Data.Retheme (Proposals, proposeRename, renameMapping)
-import Domination.Data.Room (Admission(..), Header(..), Room(..), admission, channelName, generateRoomCode, headerSender, isGameRoom, parseHeader, parseRoomHash, printHeader, roomFromHash, roomHash, scopedKey)
+import Domination.Data.Room (Admission(..), Header(..), Room(..), admission, channelName, generateRoomCode, headerSender, isGameRoom, parseHeader, parseRoomHash, printHeader, roomFromHash, roomHash, scopedKey, unRoomCode)
 import Domination.Env (env)
 import Domination.UI.Chat as Chat
 import Domination.UI.Css as Css
@@ -73,6 +73,7 @@ import Effect.Aff as Aff
 import Effect.Class (liftEffect)
 import Emojis (emojis)
 import FFI as FFI
+import FFI.Notifications as Notifications
 import Halogen (Component)
 import Halogen as H
 import Halogen.Aff as HA
@@ -406,6 +407,11 @@ handleAction audioContext = case _ of
     eSync <- load (scopedKey room mailboxSyncKey)
     let (sync :: Sync) = either (const initialSync) identity eSync
     H.modify_ $ (_mailboxUrl .~ mailboxUrl) >>> (_mailbox %~ _ { sync = sync })
+    notificationSetup <- liftAff $ Notifications.prepare mailboxUrl
+    H.modify_ \state -> state
+      { notificationsReady = isRight notificationSetup
+      , notificationNotice = either Just (const Nothing) notificationSetup
+      }
 
     log "Initialize: load game..."
     restored <- restoreGame gameStateKey
@@ -570,6 +576,26 @@ handleAction audioContext = case _ of
     H.modify_ $ _renameProposals .~ Map.empty
     save renameProposalsKey (Map.empty :: Proposals) >>= reportSaveFailure
 
+  EnableRoomNotifications -> do
+    { mailboxUrl, room } <- H.get
+    case room of
+      GameRoom code -> do
+        result <- liftAff $ Notifications.enable mailboxUrl (unRoomCode code)
+        H.modify_ \state -> state { notificationNotice = either Just Just result }
+      GlobalRoom ->
+        H.modify_ \state -> state
+          { notificationNotice = Just "Notifications are available only in private game rooms." }
+
+  DisableRoomNotifications -> do
+    { mailboxUrl, room } <- H.get
+    case room of
+      GameRoom code -> do
+        result <- liftAff $ Notifications.disable mailboxUrl (unRoomCode code)
+        H.modify_ \state -> state { notificationNotice = either Just Just result }
+      GlobalRoom ->
+        H.modify_ \state -> state
+          { notificationNotice = Just "Notifications are available only in private game rooms." }
+
   StartNewGame -> do
     config <- H.gets _.dominationConfig
     queryGame $ StartNewGameRequest config
@@ -586,7 +612,11 @@ handleAction audioContext = case _ of
 
   WriteMailboxUrl mailboxUrl -> do
     save mailboxUrlKey mailboxUrl >>= reportSaveFailure
-    H.modify_ $ _mailboxUrl .~ mailboxUrl
+    H.modify_ \state -> state
+      { mailboxUrl = mailboxUrl
+      , notificationsReady = false
+      , notificationNotice = Just "Reload the app to prepare notifications for the updated mailbox."
+      }
 
   DeliverMailbox -> deliverMailbox
 

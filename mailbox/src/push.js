@@ -5,6 +5,7 @@ export const MAX_PUSH_SUBSCRIPTION_BYTES = 8192
 
 const isAllowedPushHost = hostname =>
   hostname === 'fcm.googleapis.com'
+    || hostname === 'push.services.mozilla.com'
     || hostname === 'updates.push.services.mozilla.com'
     || hostname.endsWith('.push.services.mozilla.com')
     || hostname.endsWith('.push.apple.com')

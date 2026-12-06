@@ -57,4 +57,6 @@ data AppAction
   | ProposeRename RenameTarget String
   | CopyRenameMapping
   | ClearRenameProposals
+  | EnableRoomNotifications
+  | DisableRoomNotifications
   | DoNothing

@@ -1,5 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
-import { corsHeaders, preflightHeaders } from './cors.js'
+import { corsHeaders, isJsonContentType, preflightHeaders } from './cors.js'
+import { readLimitedBody } from './body.js'
 import {
   EMPTY_MAILBOX,
   MAX_ENVELOPE_BYTES,
@@ -51,13 +52,6 @@ const readRequest = async request => ({
   body: request.method === 'PUT' ? await request.text() : null,
 })
 
-const readPushBody = async request => {
-  const body = await request.text()
-  return new TextEncoder().encode(body).byteLength > MAX_PUSH_SUBSCRIPTION_BYTES
-    ? null
-    : body
-}
-
 const emptyResponse = (status, origin) =>
   new Response(null, {
     status,
@@ -99,10 +93,13 @@ export default {
                 ? plain(413, origin)
                 : request.method !== 'POST' && request.method !== 'DELETE'
                   ? plain(405, origin)
+                  : !isJsonContentType(request)
+                    ? plain(415, origin)
                   : emptyResponse(
-                    (await env.MAILBOX.get(env.MAILBOX.idFromName(roomFromPushSubscriptionPath(pathname)))
-                      .handlePushSubscription(request.method, await readPushBody(request))).status,
-                    origin)
+                      (await env.MAILBOX.get(env.MAILBOX.idFromName(roomFromPushSubscriptionPath(pathname)))
+                        .handlePushSubscription(request.method,
+                          await readLimitedBody(request, MAX_PUSH_SUBSCRIPTION_BYTES))).status,
+                      origin)
   },
 }
 

@@ -212,13 +212,15 @@ renderTabContent KingdomTab _ { kingdom } = HH.div_
 type RoomPanelState r =
   { room :: Room
   , roomNotice :: Maybe String
+  , notificationsReady :: Boolean
+  , notificationNotice :: Maybe String
   , inviteBaseUrl :: String
   , connectionCount :: Int
   | r
   }
 
 renderRoomPanel :: forall w r. RoomPanelState r -> HTML w AppAction
-renderRoomPanel { room, roomNotice, inviteBaseUrl, connectionCount } = HH.div
+renderRoomPanel { room, roomNotice, notificationsReady, notificationNotice, inviteBaseUrl, connectionCount } = HH.div
   [ HP.class_ Css.roomPanel ]
   $ renderRoom room <> maybe [] (pure <<< renderInvalidRoomLink) roomNotice
   where
@@ -250,6 +252,24 @@ renderRoomPanel { room, roomNotice, inviteBaseUrl, connectionCount } = HH.div
         , HH.p
           [ HP.class_ Css.roomNotice ]
           [ HH.text "Anyone with this link can join and see the game." ]
+        , HH.div_
+          [ HH.button
+            [ HE.onClick \_ -> EnableRoomNotifications
+            , HP.disabled (not notificationsReady)
+            ]
+            [ HH.text "Enable notifications for this room" ]
+          , HH.button
+            [ HE.onClick \_ -> DisableRoomNotifications
+            , HP.disabled (not notificationsReady)
+            ]
+            [ HH.text "Disable notifications for this room on this device" ]
+          , HH.p_
+            [ HH.text $ maybe
+              "Web Push is opt-in. The mailbox sends a generic update to every registered device; it never checks whose turn it is."
+              identity
+              notificationNotice
+            ]
+          ]
         ]
 
     renderInvalidRoomLink fragment = HH.p

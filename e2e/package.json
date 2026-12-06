@@ -4,7 +4,8 @@
   "type": "module",
   "description": "Browser chaos tests for room sync",
   "scripts": {
-    "chaos": "node chaos.js"
+    "chaos": "node chaos.js",
+    "test": "node --test service-worker.test.js"
   },
   "dependencies": {
     "playwright-core": "1.64.1",
