@@ -11,5 +11,8 @@
   "devDependencies": {
     "fast-check": "4.10.2",
     "wrangler": "4.157.0"
+  },
+  "dependencies": {
+    "@block65/webcrypto-web-push": "^2.0.0"
   }
 }

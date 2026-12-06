@@ -23,7 +23,7 @@ export const preflightHeaders = origin =>
   isAllowedOrigin(origin)
     ? {
       ...corsHeaders(origin),
-      'Access-Control-Allow-Methods': 'GET, PUT, OPTIONS',
+      'Access-Control-Allow-Methods': 'GET, PUT, POST, DELETE, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type, If-Match, If-None-Match',
       'Access-Control-Max-Age': '86400',
     }
