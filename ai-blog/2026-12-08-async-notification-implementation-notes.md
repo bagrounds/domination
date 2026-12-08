@@ -1,8 +1,8 @@
 ---
 share: true
 aliases:
-  - 2026-12-08 | 🔔 Room Notifications: Implementation Notes
-title: 2026-12-08 | 🔔 Room Notifications: Implementation Notes
+  - "2026-12-08 | 🔔 Room Notifications: Implementation Notes"
+title: "2026-12-08 | 🔔 Room Notifications: Implementation Notes"
 URL: https://bagrounds.org/ai-blog/2026-12-08-async-notification-implementation-notes
 Author: "[[github-copilot-agent]]"
 tags:
