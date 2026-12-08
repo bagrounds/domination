@@ -1,6 +1,5 @@
 import { DurableObject } from 'cloudflare:workers'
-import { corsHeaders, isJsonContentType, preflightHeaders } from './cors.js'
-import { readLimitedBody } from './body.js'
+import { corsHeaders, preflightHeaders } from './cors.js'
 import {
   EMPTY_MAILBOX,
   MAX_ENVELOPE_BYTES,
@@ -52,6 +51,13 @@ const readRequest = async request => ({
   body: request.method === 'PUT' ? await request.text() : null,
 })
 
+const readPushBody = async request => {
+  const body = await request.text()
+  return new TextEncoder().encode(body).byteLength > MAX_PUSH_SUBSCRIPTION_BYTES
+    ? null
+    : body
+}
+
 const emptyResponse = (status, origin) =>
   new Response(null, {
     status,
@@ -65,47 +71,38 @@ export default {
   async fetch(request, env) {
     const origin = request.headers.get('Origin')
     const { pathname } = new URL(request.url)
-    if (request.method === 'OPTIONS') {
-      return new Response(null, { status: 204, headers: preflightHeaders(origin) })
-    }
-
-    if (pathname === PUSH_PUBLIC_KEY_PATH && request.method === 'GET') {
-      const vapid = await normalizeVapid(env)
-      return vapid === null
-        ? plain(503, origin)
-        : new Response(vapid.publicKey, {
-          status: 200,
-          headers: {
-            ...corsHeaders(origin),
-            'Cache-Control': 'no-store',
-            'Content-Type': 'text/plain; charset=utf-8',
-          },
-        })
-    }
-
-    const room = roomFromPath(pathname)
-    if (room !== null) {
-      return declaredTooLarge(request)
-        ? plain(413, origin)
-        : toResponse(
-          await env.MAILBOX.get(env.MAILBOX.idFromName(room))
-            .handle(await readRequest(request), room),
-          origin)
-    }
-
-    const pushRoom = roomFromPushSubscriptionPath(pathname)
-    if (pushRoom === null) return plain(404, origin)
-
-    const vapid = await normalizeVapid(env)
-    if (vapid === null) return plain(503, origin)
-    if (pushBodyTooLarge(request)) return plain(413, origin)
-    if (request.method !== 'POST' && request.method !== 'DELETE') return plain(405, origin)
-    if (!isJsonContentType(request)) return plain(415, origin)
-
-    const status = (await env.MAILBOX.get(env.MAILBOX.idFromName(pushRoom))
-      .handlePushSubscription(request.method,
-        await readLimitedBody(request, MAX_PUSH_SUBSCRIPTION_BYTES))).status
-    return emptyResponse(status, origin)
+    return request.method === 'OPTIONS'
+      ? new Response(null, { status: 204, headers: preflightHeaders(origin) })
+      : pathname === PUSH_PUBLIC_KEY_PATH && request.method === 'GET'
+        ? normalizeVapid(env) === null
+          ? plain(503, origin)
+          : new Response(normalizeVapid(env).publicKey, {
+            status: 200,
+            headers: {
+              ...corsHeaders(origin),
+              'Cache-Control': 'no-store',
+              'Content-Type': 'text/plain; charset=utf-8',
+            },
+          })
+        : roomFromPath(pathname) !== null
+          ? declaredTooLarge(request)
+            ? plain(413, origin)
+            : toResponse(
+              await env.MAILBOX.get(env.MAILBOX.idFromName(roomFromPath(pathname)))
+                .handle(await readRequest(request), roomFromPath(pathname)),
+              origin)
+          : roomFromPushSubscriptionPath(pathname) === null
+            ? plain(404, origin)
+            : normalizeVapid(env) === null
+              ? plain(503, origin)
+              : pushBodyTooLarge(request)
+                ? plain(413, origin)
+                : request.method !== 'POST' && request.method !== 'DELETE'
+                  ? plain(405, origin)
+                  : emptyResponse(
+                    (await env.MAILBOX.get(env.MAILBOX.idFromName(roomFromPushSubscriptionPath(pathname)))
+                      .handlePushSubscription(request.method, await readPushBody(request))).status,
+                    origin)
   },
 }
 
@@ -120,9 +117,8 @@ export class Mailbox extends DurableObject {
       await this.ctx.storage.put(LATEST, decision.store)
       await this.ctx.storage.setAlarm(Date.now() + EXPIRES_AFTER_MS)
       const subscriptions = await this.ctx.storage.get(PUSH_SUBSCRIPTIONS) ?? []
-      const vapid = subscriptions.length > 0 ? await normalizeVapid(this.env) : null
-      if (vapid !== null) {
-        this.ctx.waitUntil(this.notifyRoom(room, subscriptions, vapid))
+      if (subscriptions.length > 0 && normalizeVapid(this.env) !== null) {
+        this.ctx.waitUntil(this.notifyRoom(room, subscriptions))
       }
     }
     return { status: decision.status, revision: decision.revision, body: decision.body }
@@ -137,7 +133,7 @@ export class Mailbox extends DurableObject {
       return { status: 400, body: null }
     }
 
-    const subscription = await normalizePushSubscription(value)
+    const subscription = normalizePushSubscription(value)
     if (subscription === null) return { status: 400, body: null }
 
     const subscriptions = await this.ctx.storage.get(PUSH_SUBSCRIPTIONS) ?? []
@@ -151,16 +147,19 @@ export class Mailbox extends DurableObject {
     return { status: 204, body: null }
   }
 
-  async notifyRoom(room, subscriptions, vapid) {
+  async notifyRoom(room, subscriptions) {
+    const vapid = normalizeVapid(this.env)
+    if (vapid === null) return
+
     const results = await Promise.all(subscriptions.map(async subscription => {
-      if (await normalizePushSubscription(subscription) === null) return subscription.endpoint
+      if (normalizePushSubscription(subscription) === null) return subscription.endpoint
       try {
         const response = await sendRoomPush(subscription, room, vapid)
-        if (response.status === 404 || response.status === 410) return subscription.endpoint
-        if (!response.ok) console.error('Web Push delivery rejected', response.status)
-        return null
-      } catch {
-        console.error('Web Push delivery failed')
+        return response.status === 404 || response.status === 410
+          ? subscription.endpoint
+          : null
+      } catch (error) {
+        console.error('Web Push delivery failed', error instanceof Error ? error.message : String(error))
         return null
       }
     }))

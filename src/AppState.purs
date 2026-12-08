@@ -80,8 +80,6 @@ type AppState =
   , resync :: Marks
   , room :: Room
   , roomNotice :: Maybe String
-  , notificationsReady :: Boolean
-  , notificationNotice :: Maybe String
   , inviteBaseUrl :: String
   , dominationConfig :: Config
   , showMenu :: Boolean
@@ -237,8 +235,6 @@ newApp =
   , resync: initialMarks (Milliseconds 0.0)
   , room: GlobalRoom
   , roomNotice: Nothing
-  , notificationsReady: false
-  , notificationNotice: Nothing
   , inviteBaseUrl: ""
   , dominationConfig: newConfig
   , showMenu: false

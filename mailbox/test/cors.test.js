@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { corsHeaders, isAllowedOrigin, isJsonContentType, preflightHeaders } from '../src/cors.js'
+import { corsHeaders, isAllowedOrigin, preflightHeaders } from '../src/cors.js'
 import { roomFromPath, roomFromPushSubscriptionPath } from '../src/room.js'
 
 test('the app origins and localhost are allowed', () => {
@@ -35,21 +35,6 @@ test('preflight allows mailbox and notification requests from allowed origins on
   assert.match(preflightHeaders('https://domination.fun')['Access-Control-Allow-Methods'], /POST/)
   assert.match(preflightHeaders('https://domination.fun')['Access-Control-Allow-Methods'], /DELETE/)
   assert.equal(preflightHeaders('https://evil.example')['Access-Control-Allow-Origin'], undefined)
-})
-
-test('subscription mutations require a JSON content type', () => {
-  assert.equal(isJsonContentType(new Request('https://mailbox.example/', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-  })), true)
-  assert.equal(isJsonContentType(new Request('https://mailbox.example/', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json; charset=utf-8' },
-  })), true)
-  assert.equal(isJsonContentType(new Request('https://mailbox.example/', {
-    method: 'POST',
-    headers: { 'Content-Type': 'text/plain' },
-  })), false)
 })
 
 test('room paths use the client grammar', () => {

@@ -28,6 +28,3 @@ export const preflightHeaders = origin =>
       'Access-Control-Max-Age': '86400',
     }
     : corsHeaders(origin)
-
-export const isJsonContentType = request =>
-  request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() === 'application/json'
