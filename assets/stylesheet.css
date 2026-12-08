@@ -13,6 +13,7 @@ body {
   width: 100%;
   position: absolute;
   display: table;
+  overflow: hidden;
 }
 
 h1 {
@@ -57,6 +58,7 @@ main {
   left: 0;
   right: 0;
   height: 100vh;
+  height: 100dvh;
   width: 100vw;
   font-size: 12pt;
   text-align: center;
@@ -78,6 +80,7 @@ li {
 .domination {
   width: 100%;
   height: 83vh;
+  height: 83dvh;
 }
 
 .title,
@@ -124,6 +127,7 @@ button span,
     inset: auto;
     max-width: 100vw;
     max-height: 100vh;
+    max-height: 100dvh;
     overflow-y: auto;
     z-index: 450;
   }
@@ -132,12 +136,14 @@ button span,
 .container {
   display: inline-block;
   height: 7vh;
+  height: 7dvh;
   margin: 0 auto;
 }
 
 .hud {
   width: 100%;
   height: 20vh;
+  height: 20dvh;
   text-align: center;
   vertical-align: middle;
   z-index: 100;
@@ -146,6 +152,7 @@ button span,
 
 .chat {
   height: 18vh;
+  height: 18dvh;
   width: 100%;
   text-align: center;
   vertical-align: middle;
@@ -159,6 +166,7 @@ button span,
   border-radius: 0.5em;
   background-color: darkgray;
   height: 10vh;
+  height: 10dvh;
   width: 100%;
   line-height: 1em;
   overflow-y: scroll;
@@ -173,6 +181,7 @@ button span,
 .chat-form input {
   width: 85%;
   height: 7vh;
+  height: 7dvh;
   border-radius: 0.5em;
 }
 
@@ -183,6 +192,7 @@ button span,
 
 .chat-form button {
   height: 7vh;
+  height: 7dvh;
   width: 15%;
   float: right;
 }
@@ -200,6 +210,7 @@ button span,
 .incrementer button,
 .incrementer input {
   height: 7vh;
+  height: 7dvh;
   width: 10vw;
   max-width: 3em;
   text-align: center;
@@ -242,11 +253,13 @@ button span,
 .server-url-input input,
 .mailbox-url-input input {
   height: 7vh;
+  height: 7dvh;
   width: 50vw;
 }
 
 .username-input input {
   height: 7vh;
+  height: 7dvh;
   width: 50vw;
 }
 
@@ -254,10 +267,15 @@ button span,
   position: absolute;
   right: 1vw;
   bottom: 10vh;
+  bottom: 10dvh;
   line-height: 7vh;
+  line-height: 7dvh;
   height: 7vh;
+  height: 7dvh;
   width: 7vh;
+  width: 7dvh;
   border-radius: 4vh;
+  border-radius: 4dvh;
   font-weight: bold;
   text-align: center;
   vertical-align: center;
@@ -275,13 +293,16 @@ button span,
   position: absolute;
   right: 1vw;
   bottom: 18vh;
+  bottom: 18dvh;
   width: 7vh;
+  width: 7dvh;
   font-style: normal;
   font-size: 0.9em;
   text-align: center;
   color: white;
   background-color: black;
   border-radius: 2vh;
+  border-radius: 2dvh;
   opacity: 0.5;
 }
 
@@ -295,6 +316,7 @@ button span,
   width: 3em;
   border-radius: 3em;
   height: 7vh;
+  height: 7dvh;
   padding: 0;
 }
 
@@ -302,7 +324,9 @@ button span,
   display: flex;
   justify-content: space-between;
   height: 7vh;
+  height: 7dvh;
   line-height: 7vh;
+  line-height: 7dvh;
 }
 
 .settings-menu {
@@ -313,10 +337,13 @@ button span,
   background-color: black;
   transition: max-height 0.5s ease;
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 
 .settings-menu.showing {
   max-height: 100vh;
+  max-height: 100dvh;
 }
 
 .settings-menu.collapsed {
@@ -326,6 +353,7 @@ button span,
 .new-game-button,
 .load-game-button {
   height: 7vh;
+  height: 7dvh;
 }
 
 .toggle-long-game {
@@ -398,6 +426,7 @@ button span,
 .kingdom {
   overflow-y: scroll;
   height: 58vh;
+  height: 58dvh;
 }
 
 .kingdom .inactive {
@@ -421,6 +450,7 @@ button span,
 
 .supply.showing {
   max-height: 49vh;
+  max-height: 49dvh;
 }
 
 .supply {
@@ -435,7 +465,9 @@ button span,
 .hand {
   width: 100%;
   height: 29vh;
+  height: 29dvh;
   font-size: 2.4vh;
+  font-size: 2.4dvh;
   overflow-x: scroll;
   white-space: nowrap;
 }
@@ -451,6 +483,7 @@ button span,
 .table {
   width: 100%;
   height: 20vh;
+  height: 20dvh;
 }
 
 .play,
@@ -458,7 +491,9 @@ button span,
   overflow-x: scroll;
   white-space: nowrap;
   font-size: 1.68vh;
+  font-size: 1.68dvh;
   height: 20vh;
+  height: 20dvh;
   display: inline-block;
   border-radius: 0.6em;
 }
@@ -474,14 +509,18 @@ button span,
 .hand-title {
   position: absolute;
   font-size: 7vh;
+  font-size: 7dvh;
   transform: rotate(-90deg) translate(-8vh, -3vh);
+  transform: rotate(-90deg) translate(-8dvh, -3dvh);
 }
 
 .play-title,
 .buying-title {
   position: absolute;
   font-size: 6vh;
+  font-size: 6dvh;
   transform: rotate(-90deg) translate(-6.4vh, -2.4vh);
+  transform: rotate(-90deg) translate(-6.4dvh, -2.4dvh);
   opacity: 0.8;
 }
 
@@ -502,7 +541,9 @@ button span,
   flex-direction: row;
   align-items: center;
   height: 6.7vh;
+  height: 6.7dvh;
   font-size: 5vh;
+  font-size: 5dvh;
   width: 100%;
 }
 
@@ -587,6 +628,7 @@ button span,
 
 .controls {
   height: 7.3vh;
+  height: 7.3dvh;
   width: 100%;
   max-width: 48em;
   z-index: 400;
@@ -678,6 +720,7 @@ button span,
 
 .stats-container {
   height: 13vh;
+  height: 13dvh;
   width: 100%;
   overflow-y: scroll;
 }
@@ -734,7 +777,9 @@ button span,
   left: 0;
   right: 0;
   top: 20vh;
+  top: 20dvh;
   height: 49vh;
+  height: 49dvh;
   z-index: 300;
   background-color: rgba(0, 0, 0, 0.8);
   padding: auto;
@@ -880,6 +925,14 @@ button span,
   border-bottom-color: #333;
 }
 
+.settings-tab-panel {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: 2em;
+}
+
 /* Bot Play Overlay */
 .bot-play-overlay {
   position: fixed;
@@ -960,6 +1013,7 @@ button span,
   box-sizing: border-box;
   width: 100%;
   height: 40vh;
+  height: 40dvh;
   margin-top: 0.5em;
   padding: 0.5em;
   background: #111;
@@ -968,7 +1022,8 @@ button span,
   font-size: 0.8em;
 }
 
-.copy-log-button {
+.copy-log-button,
+.bug-form-link {
   padding: 0.3em 0.8em;
   border: 1px solid #484;
   border-radius: 3px;
@@ -977,9 +1032,187 @@ button span,
   cursor: pointer;
 }
 
+/* Storage Panel */
+.storage-panel {
+  margin: 1em 0;
+}
+
+.storage-panel p {
+  margin: 0.3em 0;
+}
+
+.storage-panel-header,
+.storage-actions,
+.storage-clear-all {
+  display: flex;
+  gap: 0.5em;
+  margin: 0.5em 0;
+}
+
+.storage-note {
+  font-size: 0.9em;
+  opacity: 0.8;
+}
+
+.storage-group {
+  margin: 0.5em 0;
+  padding: 0.3em 0.5em;
+  border: 1px solid #444;
+  border-radius: 4px;
+}
+
+.storage-group > summary {
+  cursor: pointer;
+}
+
+.storage-item {
+  padding: 0.3em 0;
+  border-top: 1px solid #333;
+}
+
+.storage-item-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5em;
+  align-items: center;
+}
+
+.storage-item-label {
+  flex: 1 1 8em;
+}
+
+.storage-item-name {
+  font-family: monospace;
+  font-size: 0.85em;
+  opacity: 0.7;
+  overflow-wrap: anywhere;
+}
+
+.storage-item-size {
+  font-variant-numeric: tabular-nums;
+}
+
+.storage-value {
+  box-sizing: border-box;
+  width: 100%;
+  height: 12em;
+  margin-top: 0.3em;
+  background: #111;
+  color: #ddd;
+  font-family: monospace;
+  font-size: 0.8em;
+}
+
+.storage-confirm {
+  margin: 0.3em 0;
+  padding: 0.5em;
+  border: 1px solid #a64;
+  border-radius: 4px;
+  background: #321;
+}
+
+/* Problem Dialog */
+.problem-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgb(0 0 0 / 60%);
+}
+
+.problem-dialog {
+  box-sizing: border-box;
+  width: min(32em, 92vw);
+  max-height: 90vh;
+  max-height: 90dvh;
+  overflow-y: auto;
+  padding: 1em;
+  border: 2px solid #a44;
+  border-radius: 8px;
+  background: #111;
+  color: white;
+}
+
+.problem-header {
+  display: flex;
+  gap: 0.5em;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.problem-header h2 {
+  margin: 0;
+  font-size: 1.2em;
+}
+
+.problem-close {
+  flex: none;
+  border: none;
+  background: none;
+  color: white;
+  font-size: 1.4em;
+  cursor: pointer;
+}
+
+.problem-message {
+  max-height: 30vh;
+  max-height: 30dvh;
+  overflow: auto;
+  padding: 0.5em;
+  background: #222;
+  color: #ddd;
+  font-size: 0.8em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.problem-summary {
+  color: #aaa;
+  font-size: 0.9em;
+}
+
+.problem-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5em;
+  align-items: center;
+  justify-content: flex-end;
+}
+
 /* Bot Delay Slider */
 .bot-delay {
   padding: 0.5em 0;
+}
+
+.learning-bot {
+  padding: 0.5em;
+  margin: 0.5em 0;
+  border: 1px solid #444;
+  border-radius: 4px;
+}
+
+.learning-bot label {
+  display: block;
+  font-weight: bold;
+  font-size: 1.1em;
+}
+
+.learning-bot p {
+  margin: 0.3em 0;
+}
+
+.learning-bot button {
+  margin-right: 0.5em;
+}
+
+.learning-report {
+  margin: 1em 0 0;
+  padding: 0.5em;
+  border: 1px solid #484;
+  border-radius: 4px;
+  text-align: center;
 }
 
 .bot-delay label {
@@ -1026,6 +1259,7 @@ button span,
 .rename-entries {
   overflow-y: scroll;
   height: 58vh;
+  height: 58dvh;
   padding: 0 0.5em;
 }
 
@@ -1071,4 +1305,85 @@ button span,
   padding: 0.3em;
   font-size: 1em;
   border-radius: 0.6em;
+}
+
+/* Game Over */
+.game-over {
+  box-sizing: border-box;
+  height: 100%;
+  overflow-y: auto;
+  padding: 0.5em 0.5em 2em;
+}
+
+.game-over table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.game-over th,
+.game-over td {
+  padding: 0.3em;
+  text-align: right;
+}
+
+.game-over th:nth-child(2),
+.game-over td:nth-child(2),
+.final-deck td:first-child {
+  text-align: left;
+}
+
+.game-over th {
+  font-size: 0.8em;
+  font-weight: normal;
+  opacity: 0.7;
+}
+
+.game-over td span {
+  display: inline-flex;
+  align-items: center;
+}
+
+.game-over .icon {
+  width: 1em;
+  height: 1em;
+}
+
+.standings-table .winner {
+  color: gold;
+  font-weight: bold;
+}
+
+.standings-table .viewer {
+  background-color: #222;
+}
+
+.game-over h3 {
+  margin-top: 1em;
+  font-size: 1em;
+  font-weight: normal;
+  opacity: 0.7;
+}
+
+.final-deck {
+  border-top: 1px solid #444;
+  text-align: left;
+}
+
+.final-deck summary {
+  padding: 0.6em 0.3em;
+  cursor: pointer;
+}
+
+.final-deck td:nth-child(2) {
+  width: 3em;
+}
+
+.final-deck td:nth-child(3) {
+  width: 4em;
+}
+
+.final-deck p {
+  padding: 0.3em;
+  font-size: 0.9em;
+  opacity: 0.7;
 }

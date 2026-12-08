@@ -13,8 +13,8 @@ module Domination.UI.Settings where
 import Prelude
 
 import AppAction (AppAction(..), CardSpecSelection)
-import AppState (AppState, SettingsTab(..), defaultKingdom, maxBotDelay, settingsTabLabel, settingsTabs)
-import Data.Array (elem, length, mapWithIndex)
+import AppState (AppState, Learning, SettingsTab(..), canAddBot, defaultKingdom, maxBotDelay, settingsTabLabel, settingsTabs)
+import Data.Array (elem, filter, length, mapWithIndex)
 import Data.Int (toNumber, round)
 import Data.Lens.Index (ix)
 import Data.Lens.Record (prop)
@@ -22,9 +22,13 @@ import Data.Lens.Setter ((%~))
 import Data.Maybe (Maybe(..), maybe)
 import Domination.Capability.Dom (class Dom)
 import Domination.Capability.Log (class Log)
+import Data.Foldable (foldMap)
+import Domination.Data.AI.Learning (gamesLearned)
+import Domination.Data.AI.Learning.Episode (describe)
 import Domination.Data.AI.Strategy (Strategy(..), allStrategies, botName)
 import Domination.Data.Card (Card, CardSpec, _card, _requirements)
-import Domination.Data.Room (Room(..), roomHash, unRoomCode)
+import Domination.Data.Mailbox (isClean)
+import Domination.Data.Room (Room(..), isGameRoom, roomHash, unRoomCode)
 import Domination.UI.Card as Card
 import Domination.UI.Css as Css
 import Domination.UI.DebugLog as DebugLog
@@ -33,6 +37,7 @@ import Domination.UI.MailboxUrlInput as MailboxUrlInput
 import Domination.UI.Rename as Rename
 import Domination.UI.RenderText (renderText)
 import Domination.UI.ServerUrlInput as ServerUrlInput
+import Domination.UI.Storage as Storage
 import Domination.UI.UsernameInput as UsernameInput
 import Domination.UI.Util as Util
 import Halogen.Component (ComponentSlot)
@@ -96,14 +101,19 @@ render cs@{ showMenu, dominationConfig, settingsTab } = let
     ]
   , renderText version
   , renderTabs settingsTab
-  , renderTabContent settingsTab cs
-    { nextPlayerIndex
-    , nextPlayerCount
-    , longGame
-    , kingdom
-    , botStrategies
-    , botDelay
-    }
+  , HH.div
+    [ HP.class_ Css.settingsTabPanel
+    , HP.attr (HH.AttrName "role") "tabpanel"
+    ]
+    [ renderTabContent settingsTab cs
+      { nextPlayerIndex
+      , nextPlayerCount
+      , longGame
+      , kingdom
+      , botStrategies
+      , botDelay
+      }
+    ]
   ]
 
 renderTabs :: forall w. SettingsTab -> HTML w AppAction
@@ -190,11 +200,17 @@ renderTabContent GameSetupTab cs { nextPlayerIndex, nextPlayerCount, longGame, b
       ]
     ]
   ]
-renderTabContent BotsTab _ { botStrategies, botDelay } = HH.div_
+renderTabContent BotsTab cs { botStrategies, botDelay } = HH.div_
   [ renderBotControls botStrategies
+  , renderLearning cs.learning
   , renderBotDelay botDelay
   ]
 renderTabContent DebugTab cs _ = DebugLog.render cs.debugReport
+renderTabContent StorageTab cs _ = Storage.render
+  { panel: cs.storagePanel
+  , room: cs.room
+  , unsentMove: isGameRoom cs.room && not (isClean cs.mailbox.sync)
+  }
 renderTabContent RenameTab cs _ = Rename.render cs.renameProposals
 renderTabContent KingdomTab _ { kingdom } = HH.div_
   [ HH.button
@@ -281,6 +297,42 @@ renderBotDelay delay = HH.div
     ]
   ]
 
+renderLearning :: forall w. Learning -> HTML w AppAction
+renderLearning { model, confirmingReset, lastGame } = HH.div
+  [ HP.class_ Css.learningBot ]
+  $ [ HH.label_ [ HH.text $ botName Learning ]
+    , HH.p
+      [ HP.class_ Css.learningStatus ]
+      [ HH.text $ "Games learned on this device: " <> show (gamesLearned model) ]
+    ]
+  <> foldMap (\gameReport -> [ HH.p [ HP.class_ Css.learningLastGame ] [ HH.text $ "Last game: " <> describe gameReport ] ]) lastGame
+  <> [ HH.p_
+      [ HH.text $ "It starts out with what it learned in practice games against the Big Money Bot."
+        <> " It learns the moment a game ends, from each game this device follows from its first play to its last;"
+        <> " the game-over screen and the game log say whether it did."
+        <> " Undoing and reloading the page are fine."
+      ]
+    ]
+  <> reset
+  where
+    reset =
+      if confirmingReset
+      then
+        [ HH.p_ [ HH.text $ "Forget everything it learned on this device from " <> gamesPlayed <> "?" ]
+        , HH.button [ HE.onClick \_ -> ResetLearning ] [ HH.text "Forget it" ]
+        , HH.button [ HE.onClick \_ -> CancelLearningReset ] [ HH.text "Cancel" ]
+        ]
+      else
+        [ HH.button
+          [ HE.onClick \_ -> AskToResetLearning
+          , HP.disabled $ gamesLearned model == zero
+          ]
+          [ HH.text "Reset learning" ]
+        ]
+    gamesPlayed = case gamesLearned model of
+      1 -> "1 game"
+      n -> show n <> " games"
+
 seatingSummary :: Int -> Int -> String
 seatingSummary playerCount botCount =
   "You + " <> show botCount <> " bot(s) + "
@@ -303,7 +355,7 @@ renderBotControls botStrategies = HH.div
   , HH.div_ $ mapWithIndex renderBot botStrategies
   , HH.div
     [ HP.class_ Css.addBot ]
-    $ addBotButton <$> allStrategies
+    $ addBotButton <$> filter (flip canAddBot botStrategies) allStrategies
   ]
   where
     renderBot :: Int -> Strategy -> HTML w AppAction

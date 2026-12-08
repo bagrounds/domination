@@ -202,6 +202,9 @@ settingsTab = ClassName "settings-tab"
 settingsTabActive :: ClassName
 settingsTabActive = ClassName "settings-tab-active"
 
+settingsTabPanel :: ClassName
+settingsTabPanel = ClassName "settings-tab-panel"
+
 botPlayOverlay :: ClassName
 botPlayOverlay = ClassName "bot-play-overlay"
 
@@ -223,8 +226,17 @@ debugLogContent = ClassName "debug-log-content"
 copyLogButton :: ClassName
 copyLogButton = ClassName "copy-log-button"
 
+bugFormLink :: ClassName
+bugFormLink = ClassName "bug-form-link"
+
 botDelay :: ClassName
 botDelay = ClassName "bot-delay"
+learningBot :: ClassName
+learningBot = ClassName "learning-bot"
+learningStatus :: ClassName
+learningStatus = ClassName "learning-status"
+learningLastGame :: ClassName
+learningLastGame = ClassName "learning-last-game"
 
 roomPanel :: ClassName
 roomPanel = ClassName "room-panel"
@@ -234,6 +246,45 @@ inviteLink = ClassName "invite-link"
 
 roomNotice :: ClassName
 roomNotice = ClassName "room-notice"
+
+storagePanel :: ClassName
+storagePanel = ClassName "storage-panel"
+
+storagePanelHeader :: ClassName
+storagePanelHeader = ClassName "storage-panel-header"
+
+storageNote :: ClassName
+storageNote = ClassName "storage-note"
+
+storageGroup :: ClassName
+storageGroup = ClassName "storage-group"
+
+storageActions :: ClassName
+storageActions = ClassName "storage-actions"
+
+storageItem :: ClassName
+storageItem = ClassName "storage-item"
+
+storageItemRow :: ClassName
+storageItemRow = ClassName "storage-item-row"
+
+storageItemLabel :: ClassName
+storageItemLabel = ClassName "storage-item-label"
+
+storageItemName :: ClassName
+storageItemName = ClassName "storage-item-name"
+
+storageItemSize :: ClassName
+storageItemSize = ClassName "storage-item-size"
+
+storageValue :: ClassName
+storageValue = ClassName "storage-value"
+
+storageConfirm :: ClassName
+storageConfirm = ClassName "storage-confirm"
+
+storageClearAll :: ClassName
+storageClearAll = ClassName "storage-clear-all"
 
 renameForm :: ClassName
 renameForm = ClassName "rename-form"
@@ -261,3 +312,18 @@ renameLabel = ClassName "rename-label"
 
 renameCurrent :: ClassName
 renameCurrent = ClassName "rename-current"
+
+problemBackdrop :: ClassName
+problemBackdrop = ClassName "problem-backdrop"
+problemDialog :: ClassName
+problemDialog = ClassName "problem-dialog"
+problemHeader :: ClassName
+problemHeader = ClassName "problem-header"
+problemClose :: ClassName
+problemClose = ClassName "problem-close"
+problemMessage :: ClassName
+problemMessage = ClassName "problem-message"
+problemSummary :: ClassName
+problemSummary = ClassName "problem-summary"
+problemActions :: ClassName
+problemActions = ClassName "problem-actions"

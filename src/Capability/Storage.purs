@@ -1,93 +1,82 @@
---| ## AI Generated Module Summary (llama3.2:3b)
---|
---| ### Description
---| A PureScript module providing a basic storage capability for storing and retrieving data locally via JavaScript's localStorage.
---|
---| ### Key Concepts
---| * **Storage Monad**: A monad for storing data in local storage.
---| * **Effectful Storage**: The `StorageM` type is an effectful version of the traditional storage monad, allowing for side effects like interacting with local storage.
---| * **Local Storage API**: The module provides a set of functions for saving and loading data to/from local storage using the Web Storage API.
+-- | Saving and loading by storage key. Device keys live in localStorage; a
+-- | room's keys live in the game database when the browser has one
+-- | (Domination.Capability.RoomStore).
 module Domination.Capability.Storage where
 
 import Prelude
 
+import Control.Monad.Reader.Class (asks)
 import Control.Monad.Trans.Class (lift)
 import Data.Argonaut.Core (stringify)
 import Data.Argonaut.Decode.Class (class DecodeJson)
 import Data.Argonaut.Encode.Class (class EncodeJson, encodeJson)
-import Data.Either (Either(..))
-import Data.Either as Either
+import Data.Either (Either, note)
+import Data.Maybe (Maybe, maybe)
 import Data.String as String
 import Domination.AppM (AppM)
+import Domination.Capability.LocalStorage (legacyRoomState, loadStorage, saveStorage)
+import Domination.Capability.RoomDatabase as RoomDatabase
+import Domination.Capability.RoomStore (RoomStore)
+import Domination.Capability.RoomStore as RoomStore
+import Domination.Data.Room (Room)
+import Domination.Data.RoomScope (recordAt, roomScope, scopeOf)
+import Domination.Data.StorageError (DatabaseFault, LoadError(..), SaveError(..), printSaveError)
+import Domination.Data.StorageKey (StorageKey, printKey)
 import Effect (Effect)
-import Effect.Class (class MonadEffect, liftEffect)
-import FFI (setItem)
-import Halogen.Query.HalogenM (HalogenM)
+import Effect.Aff (Aff)
+import Effect.Class (liftEffect)
 import Util (mapLeft, readJson)
-import Web.HTML (window)
-import Web.HTML.Window (localStorage)
-import Web.Storage.Storage (getItem)
+import Halogen.Query.HalogenM (HalogenM)
+import Halogen.Subscription (Emitter)
 
+-- | `save` and `load` never wait: a room is read before the game starts.
+-- | A room save that succeeds has changed this page's copy of the room; if
+-- | the database then refuses it, the refusal arrives on `lateFailures`.
+-- | `databaseFault` tells why room state isn't in the database on this page,
+-- | and where it is kept instead, when it isn't.
 class Monad m <= Storage m where
-  save :: forall a. EncodeJson a => DecodeJson a => String -> a -> m (Either String Unit)
-  load :: forall a. EncodeJson a => DecodeJson a => String -> m (Either String a)
+  save :: forall a. EncodeJson a => DecodeJson a => StorageKey -> a -> m (Either SaveError Unit)
+  load :: forall a. EncodeJson a => DecodeJson a => StorageKey -> m (Either LoadError a)
+  lateFailures :: m (Emitter SaveError)
+  databaseFault :: m (Maybe DatabaseFault)
 
 instance storageHalogenM :: Storage m => Storage (HalogenM st act slots msg m) where
   save key = lift <<< save key
   load = lift <<< load
-
-newtype StorageM a = StorageM (Effect a)
-
-derive newtype instance functorStorageM :: Functor StorageM
-derive newtype instance applyStorageM :: Apply StorageM
-derive newtype instance applicativeStorageM :: Applicative StorageM
-derive newtype instance bindStorageM :: Bind StorageM
-derive newtype instance monadStorageM :: Monad StorageM
-derive newtype instance monadEffectStorageM :: MonadEffect StorageM
-
-instance storageStorageM :: Storage StorageM where
-  save key = liftEffect <<< saveStorage key
-  load = liftEffect <<< loadStorage
-
-runStorageM :: StorageM ~> Effect
-runStorageM (StorageM m) = liftEffect m
+  lateFailures = lift lateFailures
+  databaseFault = lift databaseFault
 
 instance storageAppM :: Storage AppM where
-  save key = liftEffect <<< saveStorage key
-  load = liftEffect <<< loadStorage
+  save key value = asks _.roomStore >>= liftEffect <<< saveIn key value
+  load key = asks _.roomStore >>= liftEffect <<< loadFrom key
+  lateFailures = asks $ RoomStore.lateFailures <<< _.roomStore
+  databaseFault = asks $ RoomStore.databaseFault <<< _.roomStore
 
-saveStorage
-  :: forall a m
-  . MonadEffect m
-  => EncodeJson a
-  => DecodeJson a
-  => String -> a -> m (Either String Unit)
-saveStorage key value = liftEffect do
-  result <- window >>= localStorage >>= setItem Left Right unit key stringValue
-  pure $ saveFailureMessage key stringValue `mapLeft` result
+-- | This page's store for a room: the game database on the page's one
+-- | connection, after moving in what localStorage still holds.
+openRoomStore :: Room -> Aff RoomStore
+openRoomStore = RoomStore.open RoomDatabase.connect legacyRoomState <<< roomScope
+
+-- | A room key is saved where the store keeps its room, and in localStorage
+-- | when the store keeps none; a device key always in localStorage.
+saveIn :: forall a. EncodeJson a => StorageKey -> a -> RoomStore -> Effect (Either SaveError Unit)
+saveIn key value store = maybe inLocalStorage (flip RoomStore.saveRecord store >=> maybe inLocalStorage pure)
+  $ recordAt key $ stringify $ encodeJson value
   where
-    stringValue = (stringify <<< encodeJson) value
+    inLocalStorage = saveStorage key value
 
--- | Describes a failed save by its key and size, never its value: the value
--- | can be megabytes, and an error that carries it grows with every retry.
+loadFrom :: forall a. DecodeJson a => StorageKey -> RoomStore -> Effect (Either LoadError a)
+loadFrom storageKey store = maybe inLocalStorage inRoom $ scopeOf storageKey
+  where
+    key = printKey storageKey
+    inLocalStorage = loadStorage storageKey
+    inRoom room = RoomStore.loadRecord { key, room } store >>= maybe inLocalStorage (pure <<< decoded)
+    decoded held = mapLeft unavailable held >>= note (Absent { key }) >>= (mapLeft unreadable <<< readJson)
+    unavailable detail = LoadUnavailable { key, detail }
+    unreadable detail = Unreadable { key, detail }
+
+-- | The log line for a failed save of `value` at `key`, failing with
+-- | `browserError`.
 saveFailureMessage :: String -> String -> String -> String
-saveFailureMessage key value browserError = "Error saving to local storage."
-  <> " key: '" <> key <> "'"
-  <> " (" <> show (String.length value) <> " chars)"
-  <> " error: '" <> String.take maxBrowserErrorLength browserError <> "'"
-
-maxBrowserErrorLength :: Int
-maxBrowserErrorLength = 200
-
-loadStorage
-  :: forall a m
-  . MonadEffect m
-  => EncodeJson a
-  => DecodeJson a
-  => String -> m (Either String a)
-loadStorage key = liftEffect $ do
-  maybeItem <- window >>= localStorage >>= getItem key
-  let eitherItemOrError = Either.note error maybeItem
-  pure $ eitherItemOrError >>= readJson
-  where
-    error = "Error loading item from storage at key: '" <> key <> "'"
+saveFailureMessage key value browserError = printSaveError
+  $ SaveRejected { key, chars: String.length value, detail: browserError }

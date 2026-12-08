@@ -13,13 +13,14 @@ module Main where
 import Prelude
 
 import AppAction (AppAction(..))
-import AppState (AppState, CardSpecSelection, MailboxSession, SettingsTab(..), _botDelay, _mailbox, _mailboxUrl, defaultMailboxUrl, _chatNumber, _connectedClients, _connectionCount, _debugReport, _dominationConfig, _id, _inviteBaseUrl, _kingdom, _longGame, _maybeAudioContext, _maybeBroadcaster, _message, _relayReachable, _messages, _renameProposals, _room, _roomNotice, _serverUrl, _settingsTab, _showMenu, _username, _usernames, addBot, clampBotDelay, defaultKingdom, defaultServerUrl, newApp, normalizeRoster, removeBot, setPlayerCount, setPlayerIndex, upgradeSelection)
+import AppState (AppState, CardSpecSelection, MailboxSession, SettingsTab(..), _botDelay, _mailbox, _mailboxUrl, defaultMailboxUrl, _chatNumber, _connectedClients, _connectionCount, _debugReport, _dominationConfig, _id, _inviteBaseUrl, _kingdom, _longGame, _maybeAudioContext, _maybeBroadcaster, _message, _relayReachable, _messages, _renameProposals, _room, _roomNotice, _serverUrl, _settingsTab, _showMenu, _username, _usernames, addBot, clampBotDelay, defaultKingdom, defaultServerUrl, knowing, newApp, normalizeRoster, removeBot, setPlayerCount, setPlayerIndex, upgradeSelection)
 import DebugLog as DebugLog
 import Audio.WebAudio.Types (AudioContext)
 import Control.Monad.State (class MonadState)
 import Data.Argonaut (class DecodeJson, class EncodeJson)
 import Data.Array (elem, length, take)
-import Data.Foldable (traverse_)
+import Data.Array as Array
+import Data.Foldable (for_, traverse_)
 import Data.Foldable as Foldable
 import Data.Bifunctor (rmap)
 import Data.Either (Either(..), either, hush, isRight)
@@ -35,42 +36,58 @@ import Data.Maybe (Maybe(..), fromMaybe, isJust, isNothing, maybe)
 import Data.Tuple (Tuple(..))
 import Domination.AppM (runAppM)
 import Domination.Capability.Audio (class Audio, newAudioContext, runAudioM)
+import Domination.Capability.ClearGeneration as ClearGeneration
+import Domination.Capability.StorageInspector as StorageInspector
 import Domination.Capability.Broadcast (class Broadcast, broadcast, maybeCreateBroadcaster, reopen)
 import Domination.Capability.Broadcast.WebSocket (WebSocketBroadcaster)
 import Domination.Capability.Clock (class Clock, now)
-import Domination.Capability.Dom (class Dom, locationHash, pageBaseUrl, reload, setLocationHash, window)
+import Domination.Capability.Dom (class Dom, locationHash, pageBaseUrl, reload, runDomM, setLocationHash, window)
 import Domination.Capability.GenUuid (class GenUuid, genUuid)
 import Domination.Capability.Log (class Log, error, log)
 import Domination.Capability.Mailbox (class Mailbox, isDocumentVisible, requestMailbox, wallClock)
 import Domination.Capability.Random (class Random, randomElement, randomIntBetween, shuffle)
-import Domination.Capability.Storage (class Storage, load, save)
+import Domination.Capability.RoomStore (RoomStore)
+import Domination.Capability.Storage (class Storage, databaseFault, lateFailures, load, openRoomStore, save)
 import Domination.Capability.Timer (class Timer, createTimer)
 import Domination.Capability.WireCodec (class WireCodec, readWire, writeWire)
 import Domination.Data.Backoff as Backoff
+import Domination.Data.BugForm as BugForm
 import Domination.Data.Card (CardSpec)
 import Domination.Data.Chat (ChatEntry(..), chatLimits, emptyChat, record, recordPlay)
 import Domination.Data.Game (Game)
 import Domination.Data.LogicalClock (Verdict(..), judge, savedBeforeVersions, senderVersion, tick, versionSender)
+import Domination.Data.Notices (dismiss, notice, showing, summary)
+import Domination.Data.Problem (Problem(..), headline, consequence, loadProblem, message, saveProblem)
+import Domination.Data.StorageError (DatabaseFault, Fallback(..), LoadError, SaveError, printLoadError)
+import Domination.Data.StorageInventory (Locator(..), WebStorage(..), discoveredEntries, item, removalPlan, storageSummary)
+import Domination.Data.StorageKey (DeviceKey(..), RoomKey(..), StorageKey(..), undoStep)
+import Domination.Data.Undo (UndoOutcome(..), recordSaveAttempt, undoOutcome)
 import Domination.Data.Mailbox (Delivery(..), Dirty(..), PullOutcome(..), Settlement(..), Stamp(..), Status(..), Sync, deliveryStamp, initialSync, interpretDelivery, interpretPull, isClean, mailboxBackoff, mailboxRoomUrl, overtakes, ownChange, printRevisionTag, pullCursor, receiveFrame, senderStamp, settleDelivery, settlePull, stampSender, status)
 import Domination.Data.Resync (Occasion(..), Reaction(..), clockAt, hiddenFor, initialMarks, reactions)
 import Domination.Data.Resync as Resync
 import Domination.Data.Retheme (Proposals, proposeRename, renameMapping)
-import Domination.Data.Room (Admission(..), Header(..), Room(..), admission, channelName, generateRoomCode, headerSender, isGameRoom, parseHeader, parseRoomHash, printHeader, roomFromHash, roomHash, scopedKey)
+import Domination.Data.Room (Admission(..), Header(..), Room(..), admission, channelName, generateRoomCode, headerSender, isGameRoom, parseHeader, parseRoomHash, printHeader, roomFromHash, roomHash)
 import Domination.Env (env)
 import Domination.UI.Chat as Chat
 import Domination.UI.Css as Css
 import Domination.UI.DomSlot (Area(..), DomSlot(..))
+import Domination.Data.AI.Learning (gamesLearned, initialModel, learn)
+import Domination.Data.AI.Learning.Episode (Report(..), describe)
+import Domination.Data.AI.Learning.Checkpoint (Checkpoint(..))
 import Domination.UI.Domination (GameQuery(..))
 import Domination.UI.Domination as Domination
 import Domination.UI.Domination.ActiveState (_playerIndex)
 import Domination.UI.Domination.ActiveState as ActiveState
-import Domination.UI.Domination.GameEvent (GameEvent(..))
+import Domination.UI.Domination.GameEvent (GameEvent(GameLearned, GameNotLearned, NewState, SaveCheckpoint, SaveGame, Undo))
+import Domination.UI.Domination.GameEvent as GameEvent
+import Domination.UI.Domination.ActiveState (ActiveState)
 import Domination.UI.Icons as Icons
 import Domination.UI.Settings as Settings
+import Domination.UI.Storage as Storage
 import Effect (Effect)
 import Effect.Aff (Aff, launchAff_)
 import Effect.Aff as Aff
-import Effect.Class (liftEffect)
+import Effect.Class (class MonadEffect, liftEffect)
 import Emojis (emojis)
 import FFI as FFI
 import Halogen (Component)
@@ -88,37 +105,12 @@ import Message as Message
 import Web.Event.Event (EventType(..))
 import Web.HTML.Event.BeforeUnloadEvent.EventTypes as ET
 import Web.HTML.HTMLDocument as HTMLDocument
+import Web.HTML.HTMLElement as HTMLElement
+import Web.UIEvent.KeyboardEvent as KeyboardEvent
 import Web.HTML.Window (document, toEventTarget)
 
 remoteMessageTarget :: String
 remoteMessageTarget = "remote-message-target"
-
-uuidKey :: String
-uuidKey = "player-id"
-
-serverUrlKey :: String
-serverUrlKey = "server-url"
-
-usernameKey :: String
-usernameKey = "username"
-
-chatKey :: String
-chatKey = "chat"
-
-renameProposalsKey :: String
-renameProposalsKey = "rename_proposals"
-
-gameStateKey :: String
-gameStateKey = "game_state"
-
-mailboxUrlKey :: String
-mailboxUrlKey = "mailbox-url"
-
-mailboxSyncKey :: String
-mailboxSyncKey = "mailbox_sync"
-
-gameVersionKey :: String
-gameVersionKey = "game_version"
 
 mailboxTimeoutMs :: Int
 mailboxTimeoutMs = 5000
@@ -141,20 +133,19 @@ gameOf = case _ of
   GameMessage { state } -> Just state
   _ -> Nothing
 
-undoKey :: Int -> String
-undoKey saveNumber = "game_state_" <> show saveNumber
-
 main :: Effect Unit
 main = launchAff_ $ do
-  liftEffect DebugLog.install
+  liftEffect $ DebugLog.install ClearGeneration.isCurrent
   liftEffect $ FFI.registerServiceWorker
   audioContext <- liftEffect $ runAudioM newAudioContext
+  -- The room is read here, before the game starts, so no later load waits.
+  roomStore <- openRoomStore =<< liftEffect (roomFromHash <$> runDomM locationHash)
   HA.awaitLoad
   body <- HA.awaitBody
-  void $ runUI (root audioContext) unit body
+  void $ runUI (root roomStore audioContext) unit body
 
-root :: forall s query o. AudioContext -> Component query o s Aff
-root audioContext = H.hoist (runAppM env) (component audioContext)
+root :: forall s query o. RoomStore -> AudioContext -> Component query o s Aff
+root roomStore audioContext = H.hoist (runAppM $ env roomStore) (component audioContext)
 
 component
   :: forall m s query o
@@ -219,7 +210,59 @@ render audioContext state = HH.main_ $
     }
   , renderMailboxStatus state
   , renderConnections state
+  , renderProblem state
   ]
+
+-- | The dialog for the first problem waiting, if any (Domination.Data.Notices).
+renderProblem :: forall w. AppState -> HTML w AppAction
+renderProblem { notices, problemLink } = maybe (HH.text "") dialog (showing notices)
+  where
+    dialog shown = HH.div
+      [ HP.class_ Css.problemBackdrop ]
+      [ HH.div
+        [ HP.class_ Css.problemDialog
+        , HP.id "problem-dialog"
+        , HH.attr (H.AttrName "role") "alertdialog"
+        , HH.attr (H.AttrName "aria-modal") "true"
+        , HH.attr (H.AttrName "aria-labelledby") "problem-headline"
+        , HH.attr (H.AttrName "aria-describedby") "problem-consequence"
+        , HE.onKeyDown \event -> if KeyboardEvent.key event == "Escape" then DismissProblem else DoNothing
+        ]
+        [ HH.div
+          [ HP.class_ Css.problemHeader ]
+          [ HH.h2 [ HP.id "problem-headline" ] [ HH.text $ headline shown.problem ]
+          , HH.button
+            [ HP.class_ Css.problemClose
+            , HH.attr (H.AttrName "aria-label") "Dismiss"
+            , HE.onClick \_ -> DismissProblem
+            ]
+            [ HH.text "×" ]
+          ]
+        , HH.p [ HP.id "problem-consequence" ] [ HH.text $ consequence shown.problem ]
+        , HH.pre [ HP.class_ Css.problemMessage ] [ HH.text $ message shown.problem ]
+        , maybe (HH.text "") (HH.p [ HP.class_ Css.problemSummary ] <<< pure <<< HH.text) (summary shown)
+        , HH.div
+          [ HP.class_ Css.problemActions ]
+          [ HH.a
+            [ HP.class_ Css.bugFormLink
+            , HP.href problemLink
+            , HP.target "_blank"
+            , HP.rel "noopener noreferrer"
+            ]
+            [ HH.text "Report bug on GitHub" ]
+          , HH.button
+            [ HP.class_ Css.copyLogButton
+            , HE.onClick \_ -> CopyBugReport
+            ]
+            [ HH.text "Copy bug report" ]
+          , HH.button
+            [ HP.ref dismissProblemRef
+            , HE.onClick \_ -> DismissProblem
+            ]
+            [ HH.text "Dismiss" ]
+          ]
+        ]
+      ]
 
 renderMailboxStatus :: forall w i. AppState -> HTML w i
 renderMailboxStatus state = maybe (HH.text "") (const mark) (mailboxTarget state)
@@ -267,10 +310,10 @@ saveChat
   => EncodeJson messages
   => DecodeJson messages
   => Log m
-  => m (Either String Unit)
+  => m (Either SaveError Unit)
 saveChat = do
   { messages, room } <- H.get
-  result <- save (scopedKey room chatKey) messages
+  result <- save (InRoom room Chat) messages
   log "saved chat messages"
   pure result
 
@@ -295,21 +338,28 @@ handleAction
 handleAction audioContext = case _ of
   Initialize -> do
     log "Initialize"
-    eUuid <- load uuidKey
+    problemTarget <- toEventTarget <$> window
+    H.subscribe' \_ ->
+      eventListener
+        (EventType DebugLog.problemEvent)
+        problemTarget
+        \event -> Just $ ProblemOccurred $ Unexpected { detail: FFI.detail event }
+    void $ H.subscribe <<< map SaveFailed =<< lateFailures
+    eUuid <- load (OnDevice PlayerId)
     uuid <- case eUuid of
       Left e -> do
         log $ "Initialize: no existing uuid found, generating a new one."
-          <> " error: " <> e
+          <> " error: " <> printLoadError e
         uuid <- genUuid
-        save uuidKey uuid >>= reportSaveFailure
+        save (OnDevice PlayerId) uuid >>= reportSaveFailure
         pure $ show uuid
       Right uuid -> pure uuid
 
-    eUsername <- load usernameKey
+    eUsername <- load (OnDevice Username)
     username <- case eUsername of
       Left e -> do
         log $ "Initialize: no existing username found, using default."
-          <> " error: " <> e
+          <> " error: " <> printLoadError e
         emoji <- fromMaybe ":)" <$> randomElement emojis
         pure $ emoji <> "lurker" <> emoji
       Right u -> pure u
@@ -322,61 +372,64 @@ handleAction audioContext = case _ of
     H.modify_ $ (_room .~ room)
       >>> (_roomNotice .~ either Just (const Nothing) eRoom)
       >>> (_inviteBaseUrl .~ inviteBaseUrl)
+    fault <- databaseFault
+    H.modify_ _ { databaseFault = fault }
+    traverse_ (reportProblem <<< GameDatabaseUnavailable) fault
 
-    eKingdom <- load "kingdom"
+    eKingdom <- load (OnDevice Kingdom)
     kingdom <- case eKingdom of
       Left e -> do
         log $ "Initialize: Failed to load kingdom. Falling back to default."
-          <> "Error: " <> e
+          <> "Error: " <> printLoadError e
         pure defaultKingdom
       Right k ->
         if length k == length defaultKingdom
         then pure $ upgradeSelection <$> k
         else pure defaultKingdom
 
-    ePlayerIndex <- load "player_index"
+    ePlayerIndex <- load (OnDevice PlayerIndex)
     nextPlayerIndex <- case ePlayerIndex of
       Left e -> do
         log $ "Initialize: Failed to load playerIndex. Falling back to default."
-          <> "Error: " <> e
+          <> "Error: " <> printLoadError e
         pure 0
       Right i -> pure i
 
-    ePlayerCount <- load "player_count"
+    ePlayerCount <- load (OnDevice PlayerCount)
     nextPlayerCount <- case ePlayerCount of
       Left e -> do
         log $ "Initialize: Failed to load playerCount. Falling back to default."
-          <> "Error: " <> e
+          <> "Error: " <> printLoadError e
         pure 1
       Right i -> pure i
 
-    eBotStrategies <- load "bot_strategies"
+    eBotStrategies <- load (OnDevice BotStrategies)
     botStrategies <- case eBotStrategies of
       Left e -> do
         log $ "Initialize: Failed to load botStrategies. Falling back to default."
-          <> "Error: " <> e
+          <> "Error: " <> printLoadError e
         pure []
       Right s -> pure s
 
-    eBotDelay <- load "bot_delay"
+    eBotDelay <- load (OnDevice BotDelay)
     botDelay <- case eBotDelay of
       Left e -> do
         log $ "Initialize: Failed to load botDelay. Falling back to default."
-          <> "Error: " <> e
+          <> "Error: " <> printLoadError e
         pure 2000
       Right d -> pure $ clampBotDelay d
 
-    eRenameProposals <- load renameProposalsKey
+    eRenameProposals <- load (OnDevice RenameProposals)
     renameProposals <- case eRenameProposals of
       Left e -> do
-        log $ "Initialize: no rename proposals found. Error: " <> e
+        log $ "Initialize: no rename proposals found. Error: " <> printLoadError e
         pure Map.empty
       Right p -> pure p
 
-    eMessages <- load (scopedKey room chatKey)
+    eMessages <- load (InRoom room Chat)
     messages <- case eMessages of
       Left e -> do
-        log $ "Initialize: Failed to load messages. Error: " <> e
+        log $ "Initialize: Failed to load messages. Error: " <> printLoadError e
         pure emptyChat
       Right m -> pure m
 
@@ -398,30 +451,40 @@ handleAction audioContext = case _ of
     -- Rewrites a chat saved in the old format, which held a game per play.
     when (isRight eMessages) $ saveChat >>= reportSaveFailure
 
-    eMailboxUrl <- load mailboxUrlKey
+    eMailboxUrl <- load (OnDevice MailboxUrl)
     mailboxUrl <- either
       (const $ pure defaultMailboxUrl)
       pure
       eMailboxUrl
-    eSync <- load (scopedKey room mailboxSyncKey)
+    eSync <- load (InRoom room MailboxSync)
     let (sync :: Sync) = either (const initialSync) identity eSync
     H.modify_ $ (_mailboxUrl .~ mailboxUrl) >>> (_mailbox %~ _ { sync = sync })
 
+    eLearningModel <- load (OnDevice LearningModel)
+    learningModel <- case eLearningModel of
+      Left e -> do
+        log $ "Initialize: no usable learning model, so the Learning Bot starts untrained. "
+          <> printLoadError e
+        pure initialModel
+      Right model -> pure model
+    useLearningModel learningModel
+
     log "Initialize: load game..."
-    restored <- restoreGame gameStateKey
-    eVersion <- load (scopedKey room gameVersionKey)
+    restored <- restoreGame CurrentGame
+    eVersion <- load (InRoom room GameVersion)
     let version = either (const $ savedBeforeVersions <<< _.i <$> restored) Just eVersion
     H.modify_ $ _mailbox %~ _ { outbox = toGameMessage <$> restored, version = version }
     when (isGameRoom room && isNothing restored) $ H.modify_
       $ (_showMenu .~ true) >>> (_settingsTab .~ GameSetupTab)
+    resumeLearning
     configureBots
     log "Initialize: done loading game..."
 
-    eServerUrl <- load serverUrlKey
+    eServerUrl <- load (OnDevice ServerUrl)
     serverUrl <- case eServerUrl of
       Left e -> do
         log $ "Initialize: no existing server URL found, using default."
-          <> " error: " <> e
+          <> " error: " <> printLoadError e
         pure $ defaultServerUrl
       Right u -> pure u
 
@@ -466,6 +529,12 @@ handleAction audioContext = case _ of
 
     H.subscribe' \_ ->
       eventListener
+        (EventType "storage")
+        (toEventTarget w)
+        \_ -> Just StorageChanged
+
+    H.subscribe' \_ ->
+      eventListener
         (EventType "online")
         (toEventTarget w)
         \_ -> Just NetworkRegained
@@ -501,14 +570,14 @@ handleAction audioContext = case _ of
       cardsToKeep = take 16 $ _.cardSpec <$> shuffledKingdom
       newKingdom = selectIfElement cardsToKeep <$> kingdom
     H.modify_ $ _dominationConfig <<< _kingdom .~ newKingdom
-    save "kingdom" newKingdom >>= reportSaveFailure
+    save (OnDevice Kingdom) newKingdom >>= reportSaveFailure
     where
       selectIfElement :: Array CardSpec -> CardSpecSelection -> CardSpecSelection
       selectIfElement keepers { cardSpec } =
         { cardSpec, selected: cardSpec `elem` keepers }
 
   ChooseKingdom kingdom -> do
-    save "kingdom" kingdom >>= reportSaveFailure
+    save (OnDevice Kingdom) kingdom >>= reportSaveFailure
     H.modify_ $ _dominationConfig <<< _kingdom .~ kingdom
 
   ToggleLongGame ->
@@ -527,23 +596,72 @@ handleAction audioContext = case _ of
   WriteBotDelay delay -> do
     let botDelay = clampBotDelay delay
     H.modify_ $ _dominationConfig <<< _botDelay .~ botDelay
-    save "bot_delay" botDelay >>= reportSaveFailure
+    save (OnDevice BotDelay) botDelay >>= reportSaveFailure
     configureBots
 
+  AskToResetLearning -> H.modify_ _ { learning { confirmingReset = true } }
+
+  CancelLearningReset -> H.modify_ _ { learning { confirmingReset = false } }
+
+  ResetLearning -> do
+    H.modify_ _ { learning = knowing initialModel }
+    queryGame $ ForgetLearning initialModel
+    saveLearningModel
+
   SwitchSettingsTab tab -> do
-    H.modify_ $ _settingsTab .~ tab
+    H.modify_ $ (_settingsTab .~ tab) >>> _ { learning { confirmingReset = false } }
     void refreshDebugReport
+    when (tab == StorageTab) refreshStorage
 
   CopyBugReport -> do
-    report <- refreshDebugReport
-    liftEffect $ FFI.copyToClipboard report
+    { text } <- refreshDebugReport
+    liftEffect $ FFI.copyToClipboard text
 
   ClearDebugLog -> do
     liftEffect DebugLog.clear
     void refreshDebugReport
 
+  RefreshStorage -> refreshStorage
+
+  StorageChanged -> do
+    current <- liftEffect ClearGeneration.isCurrent
+    { settingsTab, showMenu } <- H.get
+    if not current then reload
+    else when (showMenu && settingsTab == StorageTab) refreshStorage
+
+  SaveFailed saveError -> reportSaveFailure $ Left saveError
+
+  AskToRemove selection -> modifyStoragePanel _ { confirming = Just selection, outcomes = [] }
+
+  CancelRemoval -> modifyStoragePanel _ { confirming = Nothing }
+
+  ConfirmRemoval selection -> do
+    { storagePanel, room } <- H.get
+    for_ storagePanel.snapshot \{ discovery, scope } -> do
+      let
+        ctx = Storage.context room scope
+        plan = removalPlan ctx (item ctx <$> discoveredEntries discovery) selection
+        advanceGeneration = liftEffect $ when plan.advancesGeneration $ void ClearGeneration.advance
+      advanceGeneration
+      liftEffect $ traverse_ DebugLog.forget $ Array.mapMaybe (localKeyName <<< _.locator) plan.items
+      outcomes <- liftAff $ StorageInspector.remove $ _.locator <$> plan.items
+      advanceGeneration
+      if plan.reloadsThisPage then reload else do
+        liftEffect ClearGeneration.adopt
+        modifyStoragePanel _ { confirming = Nothing, shown = Nothing, outcomes = outcomes }
+        refreshStorage
+
+  ShowStoredValue locator -> do
+    value <- liftAff $ StorageInspector.readValue locator
+    modifyStoragePanel _ { shown = Just { locator, text: maybe "(gone)" (String.take shownValueLength) value } }
+
+  HideStoredValue -> modifyStoragePanel _ { shown = Nothing }
+
+  CopyStoredValue locator ->
+    liftAff (StorageInspector.readValue locator) >>= traverse_ (liftEffect <<< FFI.copyToClipboard)
+
   CreateRoom -> generateRoomCode >>= maybe
-    (error "CreateRoom: failed to generate a room code")
+    (reportProblem RoomNotCreated)
     (setLocationHash <<< roomHash <<< GameRoom)
 
   LeaveRoom -> setLocationHash $ roomHash GlobalRoom
@@ -560,7 +678,7 @@ handleAction audioContext = case _ of
 
   ProposeRename target text -> do
     { renameProposals } <- H.modify $ _renameProposals %~ proposeRename target text
-    save renameProposalsKey renameProposals >>= reportSaveFailure
+    save (OnDevice RenameProposals) renameProposals >>= reportSaveFailure
 
   CopyRenameMapping -> do
     proposals <- H.gets _.renameProposals
@@ -568,7 +686,7 @@ handleAction audioContext = case _ of
 
   ClearRenameProposals -> do
     H.modify_ $ _renameProposals .~ Map.empty
-    save renameProposalsKey (Map.empty :: Proposals) >>= reportSaveFailure
+    save (OnDevice RenameProposals) (Map.empty :: Proposals) >>= reportSaveFailure
 
   StartNewGame -> do
     config <- H.gets _.dominationConfig
@@ -576,16 +694,16 @@ handleAction audioContext = case _ of
     H.modify_ $ _showMenu .~ false
 
   LoadGameRequest -> do
-    loadGame gameStateKey
+    loadGame CurrentGame
     H.modify_ $ _showMenu .~ false
 
   WriteServerUrl serverUrl -> do
-    save serverUrlKey serverUrl >>= reportSaveFailure
+    save (OnDevice ServerUrl) serverUrl >>= reportSaveFailure
     log $ "saving server URL: " <> serverUrl
     H.modify_ $ set _serverUrl serverUrl
 
   WriteMailboxUrl mailboxUrl -> do
-    save mailboxUrlKey mailboxUrl >>= reportSaveFailure
+    save (OnDevice MailboxUrl) mailboxUrl >>= reportSaveFailure
     H.modify_ $ _mailboxUrl .~ mailboxUrl
 
   DeliverMailbox -> deliverMailbox
@@ -608,7 +726,7 @@ handleAction audioContext = case _ of
 
   WriteUsername username -> do
     { id } <- H.get
-    save usernameKey username >>= reportSaveFailure
+    save (OnDevice Username) username >>= reportSaveFailure
     H.modify_ $ set _username username
       <<< over _usernames (HashMap.insert id username)
     sendMessage $ UsernameMessage { username, id }
@@ -631,7 +749,7 @@ handleAction audioContext = case _ of
       Right Admit -> do
         (eWireEnvelope :: Either String WireEnvelope) <- readWire detail
         case rmap (review Message._toWire) <$> eWireEnvelope of
-          Left e -> error $ "problem receiving message: " <> e
+          Left e -> reportProblem $ MoveNotReceived { detail: e }
           Right (Tuple header msg) -> receiveMessage header msg
   HandleGameEvent gameEvent -> case gameEvent of
     NewState activeState playMade -> do
@@ -646,7 +764,22 @@ handleAction audioContext = case _ of
         , playMade
         }
     SaveGame activeState -> saveGame activeState
-    Undo { i } -> loadGame $ undoKey $ (i - 1) `mod` 10
+    Undo { i } -> undo i
+    GameEvent.ProblemOccurred problem -> reportProblem problem
+    GameLearned lesson -> do
+      model <- learn lesson <$> H.gets _.learning.model
+      useLearningModel model
+      saveLearningModel
+      tellOfLastGame Counted
+    GameNotLearned gap -> tellOfLastGame $ NotCounted gap
+    -- The game goes on whether or not the checkpoint could be saved.
+    SaveCheckpoint saved -> do
+      room <- H.gets _.room
+      save (InRoom room LearnerCheckpoint) saved >>= reportSaveFailure
+  ProblemOccurred problem -> reportProblem problem
+  DismissProblem -> do
+    H.modify_ \st -> st { notices = dismiss st.notices }
+    showProblem
   HeartbeatTick -> do
     { id: clientId, relayReachable, resync: marks } <- H.get
     timestamp <- now
@@ -742,24 +875,42 @@ handleAction audioContext = case _ of
             <> "; Clients after new heartbeat: " <> show updatedClientCount
     loadGame key = restoreGame key >>= traverse_ shareGame
     restoreGame key = do
-      { dominationConfig: { nextPlayerIndex }, room } <- H.get
-      mbGame <- load $ scopedKey room key
-      case mbGame of
+      room <- H.gets _.room
+      loaded <- load $ InRoom room key
+      case loaded of
         Left e -> do
-          error e
+          maybe (log $ printLoadError e) reportProblem (loadProblem e)
           pure Nothing
-        Right activeState -> do
-          let
-            newActiveState = ActiveState.upgrade
-              $ (_playerIndex .~ nextPlayerIndex)
-              $ activeState
-          queryGame $ LoadActiveState newActiveState
-          pure $ Just activeState
+        Right activeState -> Just <$> applySaved activeState
+    applySaved activeState = do
+      { nextPlayerIndex } <- H.gets _.dominationConfig
+      queryGame $ LoadActiveState
+        $ ActiveState.upgrade
+        $ (_playerIndex .~ nextPlayerIndex)
+        $ activeState
+      pure activeState
+    -- Undo: Domination.Data.Undo tells refusals from faults.
+    undo i = do
+      { room, failedSaves } <- H.get
+      (loaded :: Either LoadError ActiveState) <- load
+        $ InRoom room $ undoStep (i - 1)
+      case undoOutcome { i, failedSaves } loaded of
+        Restore saved -> do
+          restored <- applySaved saved
+          saveGame restored
+          shareGame restored
+        NothingToUndo -> log "Refused: Undo: there is no earlier step"
+        OutsideHistory -> log $ "Refused: Undo: step " <> show (i - 1)
+          <> " is not in this device's history"
+        HistoryLost step -> reportProblem $ UndoHistoryLost { step }
+        HistoryUnreadable e -> maybe (log $ printLoadError e) reportProblem (loadProblem e)
     shareGame = publishGame <<< toGameMessage
     saveGame activeState = do
       room <- H.gets _.room
-      save (scopedKey room $ undoKey $ activeState.i `mod` 10) activeState >>= reportSaveFailure
-      save (scopedKey room gameStateKey) activeState >>= reportSaveFailure
+      historySave <- save (InRoom room $ undoStep activeState.i) activeState
+      H.modify_ \st -> st { failedSaves = recordSaveAttempt activeState.i historySave st.failedSaves }
+      reportSaveFailure historySave
+      save (InRoom room CurrentGame) activeState >>= reportSaveFailure
     queryGame state = do
       _ <- H.query
         Domination._component
@@ -778,16 +929,43 @@ handleAction audioContext = case _ of
         <<< (_chatNumber .~ chatNumber)
       saveChat >>= reportSaveFailure
       sendMessage chat
-    reportSaveFailure = either error pure
+    reportSaveFailure = either (maybe reload reportProblem <<< saveProblem) pure
+    modifyStoragePanel change = H.modify_ \st -> st { storagePanel = change st.storagePanel }
+    refreshStorage = do
+      discovery <- liftAff StorageInspector.discover
+      scope <- liftEffect StorageInspector.serviceWorkerScope
+      online <- liftEffect StorageInspector.isOnline
+      modifyStoragePanel _ { snapshot = Just { discovery, scope, online } }
     updateRoster changeRoster = do
       H.modify_ $ _dominationConfig %~ changeRoster
       { nextPlayerIndex, nextPlayerCount, botStrategies } <- H.gets _.dominationConfig
-      save "player_index" nextPlayerIndex >>= reportSaveFailure
-      save "player_count" nextPlayerCount >>= reportSaveFailure
-      save "bot_strategies" botStrategies >>= reportSaveFailure
+      save (OnDevice PlayerIndex) nextPlayerIndex >>= reportSaveFailure
+      save (OnDevice PlayerCount) nextPlayerCount >>= reportSaveFailure
+      save (OnDevice BotStrategies) botStrategies >>= reportSaveFailure
     configureBots = do
       { botStrategies, botDelay } <- H.gets _.dominationConfig
       queryGame $ ConfigureBots { botStrategies, botDelay }
+    useLearningModel model = do
+      H.modify_ _ { learning { model = model } }
+      queryGame $ UseLearningModel model
+    -- Taken up once the Learning Bot is seated at the restored game.
+    resumeLearning = do
+      room <- H.gets _.room
+      loaded <- load $ InRoom room LearnerCheckpoint
+      saved <- case loaded of
+        Left e -> do
+          log $ "Initialize: no usable learning checkpoint. " <> printLoadError e
+          pure Idle
+        Right saved -> pure saved
+      queryGame $ ResumeLearning saved
+    -- The game goes on whether or not the model could be saved.
+    saveLearningModel =
+      H.gets _.learning.model >>= save (OnDevice LearningModel) >>= reportSaveFailure
+    -- Said in the game log too, where it stays once the next game begins.
+    tellOfLastGame report = do
+      H.modify_ _ { learning { lastGame = Just report } }
+      games <- H.gets $ gamesLearned <<< _.learning.model
+      notify $ describe report <> " Games learned on this device: " <> show games <> "."
     -- Async play: the room mailbox (design §6.4). The decisions live in
     -- Domination.Data.Mailbox; these helpers perform them.
     modifySession :: (MailboxSession -> MailboxSession) -> _
@@ -795,7 +973,7 @@ handleAction audioContext = case _ of
     setSync sync = do
       modifySession _ { sync = sync }
       room <- H.gets _.room
-      save (scopedKey room mailboxSyncKey) sync >>= reportSaveFailure
+      save (InRoom room MailboxSync) sync >>= reportSaveFailure
     markReachable = modifySession _ { failures = 0, unreachable = false }
     notify message = do
       H.modify_ $ _messages %~ record (Notice { text: message })
@@ -838,7 +1016,7 @@ handleAction audioContext = case _ of
     setVersion version = do
       modifySession _ { version = Just version }
       room <- H.gets _.room
-      save (scopedKey room gameVersionKey) version >>= reportSaveFailure
+      save (InRoom room GameVersion) version >>= reportSaveFailure
     -- Without a mailbox, the newest version wins (Domination.Data.LogicalClock):
     -- whoever joins and whoever sees them join offer their games, and each
     -- side takes only a game ahead of its own.
@@ -848,7 +1026,7 @@ handleAction audioContext = case _ of
       unless enabled $ traverse_ identity
         $ broadcastVersioned <$> version <*> outbox
     broadcastVersioned version msg = encodeEnvelope (versionSender version) msg
-      >>= either error broadcastWire
+      >>= either reportNotSent broadcastWire
     receiveGameFrame header msg = do
       enabled <- H.gets $ isJust <<< mailboxTarget
       previous <- H.gets _.mailbox.sync
@@ -884,17 +1062,15 @@ handleAction audioContext = case _ of
             Right (Tuple _ msg@(GameMessage _)) -> do
               applyGame msg
               pure $ Just msg
-            Right _ -> do
-              error "Mailbox: the room mailbox held something other than a game"
-              pure Nothing
-            Left e -> do
-              error $ "Mailbox: could not decode the stored game: " <> e
-              pure Nothing
-        other -> do
-          error $ "Mailbox: stored game not admitted: " <> show other
+            Right _ -> unreadable "the room mailbox held something other than a game"
+            Left e -> unreadable $ "could not decode the stored game: " <> e
+        other -> unreadable $ "stored game not admitted: " <> show other
+      where
+        unreadable detail = do
+          reportProblem $ MailboxGameUnreadable { detail }
           pure Nothing
     broadcastGame stamp msg = encodeEnvelope (stampSender stamp) msg
-      >>= either error broadcastWire
+      >>= either reportNotSent broadcastWire
     pullMailbox = do
       pulledAt <- wallClock
       H.modify_ \st -> st { resync = Resync.pulled pulledAt st.resync }
@@ -945,7 +1121,7 @@ handleAction audioContext = case _ of
           | not session.inFlight && not (isClean session.sync) -> do
               eEnvelope <- encodeEnvelope (stampSender $ deliveryStamp session.sync) outbox
               case eEnvelope of
-                Left e -> error e
+                Left e -> reportNotSent e
                 Right envelope -> do
                   let
                     -- While the mailbox is known to be down, live play does
@@ -1027,18 +1203,82 @@ handleAction audioContext = case _ of
           liftAff $ Aff.delay wait
           handleAction audioContext MailboxRetryDue
     refreshDebugReport = do
-      report <- liftEffect $ DebugLog.renderReport <$> DebugLog.currentReport
-      H.modify_ $ _debugReport .~ report
-      pure report
+      report <- liftEffect <<< DebugLog.currentReport =<< liftEffect <<< storageFacts =<< H.get
+      let debugReport = { text: DebugLog.renderReport report, bugFormUrl: BugForm.bugFormUrl report }
+      H.modify_ $ _debugReport .~ debugReport
+      pure debugReport
 
 sendMessage
   :: forall t1 r o1 q1 output m
   . Log m
   => Broadcast WebSocketBroadcaster m
   => WireCodec m
+  => MonadEffect m
   => RemoteMessage
   -> HalogenM AppState AppAction (ChildComponents t1 r o1 q1) output m Unit
-sendMessage message = encodeEnvelope identity message >>= either error broadcastWire
+sendMessage message = encodeEnvelope identity message >>= either reportNotSent broadcastWire
+
+reportNotSent
+  :: forall t1 r o1 q1 output m
+  . Log m
+  => MonadEffect m
+  => String
+  -> HalogenM AppState AppAction (ChildComponents t1 r o1 q1) output m Unit
+reportNotSent detail = reportProblem $ MoveNotSent { detail }
+
+-- | Logs a fault and queues it for the problem dialog
+-- | (Domination.Data.Notices).
+reportProblem
+  :: forall t1 r o1 q1 output m
+  . Log m
+  => MonadEffect m
+  => Problem
+  -> HalogenM AppState AppAction (ChildComponents t1 r o1 q1) output m Unit
+reportProblem problem = do
+  error $ message problem
+  before <- H.gets shownProblem
+  after <- shownProblem <$> H.modify \st -> st { notices = notice problem st.notices }
+  when (after /= before) showProblem
+  where
+    shownProblem = map _.problem <<< showing <<< _.notices
+
+-- | Points the dialog's bug-report link at the shown problem and moves focus
+-- | to the dialog, so keyboard and screen reader users meet it at once.
+showProblem
+  :: forall t1 r o1 q1 output m
+  . MonadEffect m
+  => HalogenM AppState AppAction (ChildComponents t1 r o1 q1) output m Unit
+showProblem = H.gets (showing <<< _.notices) >>= traverse_ \{ problem } -> do
+  report <- liftEffect <<< DebugLog.currentReport =<< liftEffect <<< storageFacts =<< H.get
+  H.modify_ _ { problemLink = BugForm.problemFormUrl problem report }
+  H.getHTMLElementRef dismissProblemRef >>= traverse_ (liftEffect <<< HTMLElement.focus)
+
+-- | The bug report's lines about storage: localStorage's sizes by category
+-- | only, and whether room state is in the game database.
+storageFacts :: forall r. { room :: Room, databaseFault :: Maybe DatabaseFault | r } -> Effect (Array DebugLog.Fact)
+storageFacts { room, databaseFault: fault } = do
+  scope <- StorageInspector.serviceWorkerScope
+  entries <- StorageInspector.localStorageEntries
+  pure
+    [ { label: "Storage", value: storageSummary (Storage.context room scope) entries }
+    , { label: "Game database", value: maybe "in use" unavailable fault }
+    ]
+  where
+    unavailable { detail, fallback } = "unavailable (" <> detail <> "); " <> case fallback of
+      ToLocalStorage -> "rooms are kept in local storage"
+      ToMemory -> "this page's room is not saved"
+
+-- | How much of a stored value Show displays; Copy copies all of it.
+shownValueLength :: Int
+shownValueLength = 2000
+
+localKeyName :: Locator -> Maybe String
+localKeyName = case _ of
+  WebStorageKey Local name -> Just name
+  _ -> Nothing
+
+dismissProblemRef :: H.RefLabel
+dismissProblemRef = H.RefLabel "dismiss-problem"
 
 toGameMessage :: forall r. { state :: Game, i :: Int | r } -> RemoteMessage
 toGameMessage { state, i } = GameMessage { state, i, playMade: Nothing }

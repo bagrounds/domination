@@ -13,7 +13,10 @@ import AppState (AppState, SettingsTab)
 import Data.Lens.Lens (Lens')
 import Domination.Data.AI.Strategy (Strategy)
 import Domination.Data.Card (CardSpec)
+import Domination.Data.Problem (Problem)
 import Domination.Data.Retheme (RenameTarget)
+import Domination.Data.StorageError (SaveError)
+import Domination.Data.StorageInventory (Locator, Selection)
 import Domination.UI.Domination.GameEvent (GameEvent)
 import Web.Event.Event (Event)
 
@@ -47,9 +50,21 @@ data AppAction
   | AddBot Strategy
   | RemoveBot Int
   | WriteBotDelay Int
+  | AskToResetLearning
+  | CancelLearningReset
+  | ResetLearning
   | SwitchSettingsTab SettingsTab
   | CopyBugReport
   | ClearDebugLog
+  | RefreshStorage
+  | StorageChanged
+  | SaveFailed SaveError
+  | AskToRemove Selection
+  | CancelRemoval
+  | ConfirmRemoval Selection
+  | ShowStoredValue Locator
+  | HideStoredValue
+  | CopyStoredValue Locator
   | CreateRoom
   | LeaveRoom
   | RoomChanged
@@ -57,4 +72,6 @@ data AppAction
   | ProposeRename RenameTarget String
   | CopyRenameMapping
   | ClearRenameProposals
+  | ProblemOccurred Problem
+  | DismissProblem
   | DoNothing

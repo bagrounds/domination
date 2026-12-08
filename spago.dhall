@@ -29,6 +29,7 @@ You can edit this file as you like.
   , "maybe"
   , "newtype"
   , "nonempty"
+  , "numbers"
   , "ordered-collections"
   , "prelude"
   , "profunctor-lenses"
@@ -38,6 +39,7 @@ You can edit this file as you like.
   , "refs"
   , "safe-coerce"
   , "sized-vectors"
+  , "st"
   , "strings"
   , "tailrec"
   , "transformers"
@@ -50,7 +52,6 @@ You can edit this file as you like.
   , "unsafe-coerce"
   , "web-events"
   , "web-html"
-  , "web-storage"
   , "web-uievents"
   ]
 , packages = ./packages.dhall

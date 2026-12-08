@@ -19,14 +19,19 @@ import Data.Lens (lens')
 import Data.Lens.Lens (Lens', Lens)
 import Data.Lens.Record (prop)
 import Data.Lens.Setter ((%~))
-import Data.Array (deleteAt, length, snoc)
+import Data.Array (deleteAt, elem, length, snoc)
 import Data.Maybe (Maybe(..), maybe)
 import Type.Proxy (Proxy(..))
 import Data.Tuple (Tuple(..))
 import Effect.Aff (Milliseconds(..))
 import Domination.Capability.Broadcast.WebSocket (WebSocketBroadcaster)
-import Domination.Data.AI.Strategy (Strategy)
+import Domination.Data.AI.Learning (Model, initialModel)
+import Domination.Data.AI.Learning.Episode (Report)
+import Domination.Data.AI.Strategy (Strategy(..))
+import Domination.Data.BugForm (prefilledUrl)
 import Domination.Data.Card (Card, CardSpec(..))
+import Domination.Data.Notices (Notices, noNotices)
+import Domination.Data.Undo (FailedSaves)
 import Domination.Data.Cards as Cards
 import Domination.Data.LogicalClock (Version)
 import Domination.Data.Mailbox (Sync, initialSync)
@@ -34,6 +39,9 @@ import Domination.Data.Resync (Marks, initialMarks)
 import Domination.Data.Retheme (Proposals)
 import Domination.Data.Room (Room(..))
 import Domination.Data.Chat (Chat, emptyChat)
+import Domination.Data.StorageError (DatabaseFault)
+import Domination.Data.StorageInventory (Discovery, Locator, Removal)
+import Domination.Data.StorageInventory as StorageInventory
 import Message (RemoteMessage)
 
 type ClientInfo =
@@ -47,12 +55,13 @@ data SettingsTab
   | KingdomTab
   | RenameTab
   | ConnectionTab
+  | StorageTab
   | DebugTab
 
 derive instance eqSettingsTab :: Eq SettingsTab
 
 settingsTabs :: Array SettingsTab
-settingsTabs = [ GameSetupTab, BotsTab, KingdomTab, RenameTab, ConnectionTab, DebugTab ]
+settingsTabs = [ GameSetupTab, BotsTab, KingdomTab, RenameTab, ConnectionTab, StorageTab, DebugTab ]
 
 settingsTabLabel :: SettingsTab -> String
 settingsTabLabel = case _ of
@@ -61,7 +70,28 @@ settingsTabLabel = case _ of
   KingdomTab -> "Kingdom"
   RenameTab -> "Rename"
   ConnectionTab -> "Connection"
+  StorageTab -> "Storage"
   DebugTab -> "Debug"
+
+type DebugReport = { text :: String, bugFormUrl :: String }
+
+-- | What the Storage tab last found: the discovery itself, plus what the
+-- | page needs to classify it (its service worker scope) and to offer a
+-- | reinstall (whether the browser is online).
+type StorageSnapshot = { discovery :: Discovery, scope :: String, online :: Boolean }
+
+-- | `confirming`: a removal waiting for its second tap.
+-- | `shown`: a value opened with Show, already cut to length.
+-- | `outcomes`: how each entry of the last removal went.
+type StoragePanel =
+  { snapshot :: Maybe StorageSnapshot
+  , confirming :: Maybe StorageInventory.Selection
+  , shown :: Maybe { locator :: Locator, text :: String }
+  , outcomes :: Array (Tuple Locator Removal)
+  }
+
+emptyStoragePanel :: StoragePanel
+emptyStoragePanel = { snapshot: Nothing, confirming: Nothing, shown: Nothing, outcomes: [] }
 
 type AppState =
   { connectionCount :: Int
@@ -89,9 +119,27 @@ type AppState =
   , heartbeatInterval :: Int
   , heartbeatTimeout :: Int
   , settingsTab :: SettingsTab
-  , debugReport :: String
+  , debugReport :: DebugReport
+  , storagePanel :: StoragePanel
   , renameProposals :: Proposals
+  , notices :: Notices
+  , failedSaves :: FailedSaves
+  , databaseFault :: Maybe DatabaseFault
+  , problemLink :: String
+  , learning :: Learning
   }
+
+-- | `model`: what the Learning Bot has learned on this device.
+-- | `confirmingReset`: a reset waiting for its second tap.
+-- | `lastGame`: what became of the last game this page saw the bot finish.
+type Learning =
+  { model :: Model
+  , confirmingReset :: Boolean
+  , lastGame :: Maybe Report
+  }
+
+knowing :: Model -> Learning
+knowing model = { model, confirmingReset: false, lastGame: Nothing }
 
 _card :: Lens' CardSpec Card
 _card = lens' f
@@ -158,7 +206,7 @@ _heartbeatTimeout = prop (Proxy :: Proxy "heartbeatTimeout")
 _settingsTab :: Lens' AppState SettingsTab
 _settingsTab = prop (Proxy :: Proxy "settingsTab")
 
-_debugReport :: Lens' AppState String
+_debugReport :: Lens' AppState DebugReport
 _debugReport = prop (Proxy :: Proxy "debugReport")
 
 _renameProposals :: Lens' AppState Proposals
@@ -244,8 +292,14 @@ newApp =
   , heartbeatInterval: defaultHeartbeatInterval
   , heartbeatTimeout: defaultHeartbeatTimeout
   , settingsTab: GameSetupTab
-  , debugReport: ""
+  , debugReport: { text: "", bugFormUrl: prefilledUrl "" }
+  , storagePanel: emptyStoragePanel
   , renameProposals: Map.empty
+  , notices: noNotices
+  , failedSaves: Map.empty
+  , databaseFault: Nothing
+  , problemLink: prefilledUrl ""
+  , learning: knowing initialModel
   }
 
 newConfig :: Config
@@ -302,11 +356,19 @@ normalizeRoster roster = roster
   where
     playerCount = max (length roster.botStrategies + one) roster.nextPlayerCount
 
+-- | One Learning Bot at a table: its games teach the one model this device
+-- | keeps, from the one seat it played them in.
+canAddBot :: Strategy -> Array Strategy -> Boolean
+canAddBot strategy seated = not $ strategy == Learning && Learning `elem` seated
+
 addBot :: forall r. Strategy -> Roster r -> Roster r
-addBot strategy roster = normalizeRoster roster
-  { botStrategies = snoc roster.botStrategies strategy
-  , nextPlayerCount = roster.nextPlayerCount + one
-  }
+addBot strategy roster =
+  if canAddBot strategy roster.botStrategies
+  then normalizeRoster roster
+    { botStrategies = snoc roster.botStrategies strategy
+    , nextPlayerCount = roster.nextPlayerCount + one
+    }
+  else roster
 
 removeBot :: forall r. Int -> Roster r -> Roster r
 removeBot botIndex roster = maybe roster

@@ -58,6 +58,34 @@ const seedStorage = ({ entries }) => {
   Object.entries(entries).forEach(([key, value]) => {
     if (localStorage.getItem(key) === null) localStorage.setItem(key, value)
   })
+  // Room state is in the game database, or in localStorage where there is
+  // none. The database is opened only if it exists: opening a missing one
+  // would create an empty database by its name.
+  window.__roomRecord = async key => {
+    const exists = (await indexedDB.databases()).some(({ name }) => name === 'domination')
+    const stored = !exists ? undefined : await new Promise(resolve => {
+      const request = indexedDB.open('domination')
+      request.onerror = () => resolve(undefined)
+      request.onsuccess = () => {
+        const database = request.result
+        if (!database.objectStoreNames.contains('entries')) {
+          database.close()
+          resolve(undefined)
+          return
+        }
+        const read = database.transaction(['entries']).objectStore('entries').get(key)
+        read.onsuccess = () => {
+          database.close()
+          resolve(read.result)
+        }
+        read.onerror = () => {
+          database.close()
+          resolve(undefined)
+        }
+      }
+    })
+    return stored === undefined ? localStorage.getItem(key) : stored.value
+  }
   // Pages are never really hidden in a test browser; this stands in for the
   // phone's screen going off or another app coming to the front.
   let hidden = false
@@ -70,8 +98,8 @@ const seedStorage = ({ entries }) => {
 }
 
 // Runs in the page: one random valid choice, if the game offers any.
-const randomClick = ({ r1, r2, key }) => {
-  const saved = JSON.parse(localStorage.getItem(key) ?? 'null')
+const randomClick = async ({ r1, r2, key }) => {
+  const saved = JSON.parse(await window.__roomRecord(key) ?? 'null')
   const shown = element => element.offsetParent !== null && !element.disabled
   const all = selector => [...document.querySelectorAll(selector)].filter(shown)
   const dialogue = all('.dialogue .card, .dialogue button, .dialogue .stack-card, .dialogue .resolve-choice')
@@ -176,9 +204,9 @@ const run = async seed => {
       device.offline = value
       await context.setOffline(value)
     }
-    device.read = async () => device.page.evaluate(([gk, sk]) => ({
-      game: localStorage.getItem(gk),
-      sync: localStorage.getItem(sk),
+    device.read = async () => device.page.evaluate(async ([gk, sk]) => ({
+      game: await window.__roomRecord(gk),
+      sync: await window.__roomRecord(sk),
     }), [gameKey(room), syncKey(room)])
     return device
   }
@@ -212,10 +240,10 @@ const run = async seed => {
     const metric = name => metrics.find(m => m.name === name)?.value ?? 0
     const heapMb = metric('JSHeapUsedSize') / 2 ** 20
     peakHeapMb[d.name] = Math.max(peakHeapMb[d.name], heapMb)
-    const { i, storage, biggest } = await d.page.evaluate(key => {
+    const { i, storage, biggest } = await d.page.evaluate(async key => {
       const sizes = Object.keys(localStorage).map(k => [k, k.length + localStorage.getItem(k).length])
       return {
-        i: JSON.parse(localStorage.getItem(key) ?? 'null')?.i ?? null,
+        i: JSON.parse(await window.__roomRecord(key) ?? 'null')?.i ?? null,
         storage: sizes.reduce((sum, [, size]) => sum + size, 0),
         biggest: sizes.sort((x, y) => y[1] - x[1]).slice(0, 3).map(([k, size]) => `${k} ${(size / 1024).toFixed(0)} kB`),
       }

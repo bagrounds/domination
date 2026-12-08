@@ -19,18 +19,19 @@ import Audio.WebAudio.Types (AudioContext)
 import Data.Array (filter, findIndex, uncons, (:))
 import Data.Array.NonEmpty ((!!))
 import Data.Either (Either(..))
-import Data.Foldable (for_, length)
+import Control.Alt ((<|>))
+import Data.Foldable (foldMap, for_, length)
 import Data.FunctorWithIndex (mapWithIndex)
 import Data.Generic.Rep (class Generic)
 import Data.Lens.Fold ((^?))
 import Data.Lens.Setter ((%~), (.~))
-import Data.Maybe (Maybe(..), fromMaybe, maybe)
+import Data.Maybe (Maybe(..), fromMaybe, isJust, maybe)
 import Data.Tuple (Tuple(..), fst)
 import Data.Int (toNumber)
 import Domination.Capability.Audio (class Audio, beep)
 import Domination.Capability.Audio as Sound
 import Domination.Capability.Dom (class Dom)
-import Domination.Capability.Log (class Log, error, log)
+import Domination.Capability.Log (class Log, log)
 import Domination.Capability.Random (class Random)
 import Domination.Capability.Storage (class Storage)
 import Domination.Data.Card (Card, _card, passFilter)
@@ -46,6 +47,7 @@ import Domination.Data.Player (Player)
 import Domination.Data.Player as Player
 import Domination.Data.SelectCards (SelectCards(..))
 import Domination.Data.Stack (Stack, stackCards)
+import Domination.Data.Standings (standings)
 import Domination.Data.StackEvaluation (StackExpression(..))
 import Domination.Data.Supply (negativePoints, nonEmptyStacks, positivePoints)
 import Domination.Data.Var (Var(..))
@@ -57,12 +59,18 @@ import Domination.UI.Css as Css
 import Domination.UI.DomSlot (Area(..), DomSlot(..))
 import Domination.UI.Domination.Action (Action(..))
 import Domination.Data.AI as AI
+import Domination.Data.AI.Learning (Model, gamesLearned, verdictFor)
+import Domination.Data.AI.Learning.Checkpoint (Checkpoint, Shown, checkpoint, resume)
+import Domination.Data.AI.Learning.Episode (Conclusion(..), Episode(..), Gap(..), Report, describe, forget, observe, record, report)
+import Domination.Data.AI.Strategy (Strategy(..))
+import Domination.Data.Problem (Problem(..))
 import Domination.UI.Domination.ActiveState (ActiveState, BotConfig, ComponentState, PendingBotPlay, isPendingFor, mkComponentState, _active, _i, _playerIndex, _showSupply, _state)
 import Domination.UI.Domination.GameEvent (GameEvent(..))
 import Domination.UI.Hud as Hud
 import Domination.UI.Icons as Icons
 import Domination.UI.PickN as PickN
 import Domination.UI.RenderText (renderText)
+import Domination.UI.Standings as Standings
 import Domination.Data.Chat (logPlay)
 import Domination.UI.Util (acknowledge, chooseOne, h1__)
 import Halogen as H
@@ -83,6 +91,9 @@ data GameQuery a
   | ReceiveGame { state :: Game, i :: Int } a
   | StartNewGameRequest AppState.Config a
   | ConfigureBots BotConfig a
+  | UseLearningModel Model a
+  | ForgetLearning Model a
+  | ResumeLearning Checkpoint a
 
 derive instance genericGameQuery :: Generic (GameQuery a) _
 
@@ -180,7 +191,7 @@ handleQuery audioContext = case _ of
         }
     H.modify_ $ _active .~ newActiveState
     H.raise $ SaveGame newActiveState
-    playBotTurns audioContext
+    gameShown audioContext
     pure $ Just a
 
   LoadActiveState activeState@{ state } a -> do
@@ -189,7 +200,7 @@ handleQuery audioContext = case _ of
       newShowSupply = updateShowSupply cs.active state
 
     H.modify_ $ _active .~ ((_showSupply .~ newShowSupply) activeState)
-    playBotTurns audioContext
+    gameShown audioContext
     pure $ Just a
 
   StartNewGameRequest config' a -> do
@@ -212,12 +223,28 @@ handleQuery audioContext = case _ of
       playerIndex
       (NewGame { playerCount, supply, longGame })
       audioContext
+      (byPlayer audioContext)
     pure $ Just a
 
   ConfigureBots botConfig a -> do
     cancelPendingBotPlay
     H.modify_ _ { botConfig = botConfig }
+    gameShown audioContext
+    pure $ Just a
+
+  UseLearningModel model a -> do
+    H.modify_ _ { learner { model = model } }
+    pure $ Just a
+
+  ForgetLearning model a -> do
+    cancelPendingBotPlay
+    H.modify_ \cs -> cs { learner { model = model, episode = forget cs.learner.episode } }
+    keepEpisode
     playBotTurns audioContext
+    pure $ Just a
+
+  ResumeLearning saved a -> do
+    H.modify_ _ { learner { episode = NothingSeen, saved = saved } }
     pure $ Just a
 
 type ChildComponents query r m =
@@ -243,12 +270,21 @@ renderPlayerN cs = HH.div
   ( case activeState.state.result of
     Nothing -> renderPlayers activeState
     Just result ->
-      [ Hud.render activeState
-      , renderText result
+      [ Standings.render activeState.playerIndex result
+          (foldMap (pure <<< renderLearningReport cs.learner.model) cs.learner.report)
+          $ standings activeState.state.players
       ]
   ) <> renderBotOverlay cs
   where
   activeState = cs.active
+
+-- | Under the standings: whether the Learning Bot learned from the game.
+renderLearningReport :: forall w i. Model -> Report -> HTML w i
+renderLearningReport model gameReport = HH.p
+  [ HP.class_ $ HH.ClassName "learning-report"
+  , HP.attr (HH.AttrName "role") "status"
+  ]
+  [ HH.text $ describe gameReport <> " Games learned on this device: " <> show (gamesLearned model) <> "." ]
 
 renderBotOverlay :: forall w. ComponentState -> Array (HTML w Action)
 renderBotOverlay { botConfig: { botDelay }, pendingBotPlay } =
@@ -887,7 +923,7 @@ handleAction
 handleAction audioContext = case _ of
   MakePlay play -> do
     let playerIndex = fromMaybe zero $ play ^? Play._playerIndex
-    playAndReport playerIndex play audioContext
+    playAndReport playerIndex play audioContext $ byPlayer audioContext
   UndoRequest as -> do
     cancelPendingBotPlay
     H.raise $ Undo as
@@ -898,8 +934,26 @@ handleAction audioContext = case _ of
       Just pending | isPendingFor cs.active pending -> do
         H.modify_ _ { pendingBotPlay = Nothing, botTimer = Nothing }
         playAndReport pending.bot.playerIndex pending.play audioContext
+          { refused: reportBotStuck pending.bot
+          , committed: recordExperience pending
+          }
       _ -> pure unit
   DoNothing -> pure unit
+
+-- | What follows a play, told before the new game state is announced:
+-- | `refused` when the rules turn it down, `committed` when they accept it.
+type PlayOutcome s m =
+  { refused :: String -> HalogenM ComponentState Action s GameEvent m Unit
+  , committed :: HalogenM ComponentState Action s GameEvent m Unit
+  }
+
+byPlayer
+  :: forall s m
+  . Log m
+  => Audio m
+  => AudioContext
+  -> PlayOutcome s m
+byPlayer audioContext = { refused: refuse audioContext, committed: pure unit }
 
 playAndReport
   :: forall s m
@@ -909,8 +963,9 @@ playAndReport
   => Int
   -> Play
   -> AudioContext
+  -> PlayOutcome s m
   -> HalogenM ComponentState Action s GameEvent m Unit
-playAndReport playerIndex play audioContext = do
+playAndReport playerIndex play audioContext outcome = do
   cs <- H.get
   let activeState = cs.active
   let { state, showSupply } = activeState
@@ -919,10 +974,9 @@ playAndReport playerIndex play audioContext = do
     lastTurn = state.turn
   result <- Game.makeAutoPlay play activeState.state
   case result of
-    Left e -> do
-      beep audioContext Sound.Error
-      error e
+    Left e -> outcome.refused e
     Right gameState -> do
+      outcome.committed
       case play of
         Purchase _ -> beep audioContext Sound.Purchase
         _ -> beep audioContext Sound.Acknowledge
@@ -957,6 +1011,27 @@ playAndReport playerIndex play audioContext = do
         (((_i .~ newI) >>> (_state .~ gameState)) activeState)
         playMade
 
+-- | The rules refused what the player asked for: expected, so not a problem.
+refuse
+  :: forall s m
+  . Log m
+  => Audio m
+  => AudioContext
+  -> String
+  -> HalogenM ComponentState Action s GameEvent m Unit
+refuse audioContext reason = do
+  beep audioContext Sound.Error
+  log $ "Refused: " <> reason
+
+-- | A bot that can't choose a play, or chooses one the rules refuse, leaves
+-- | the game waiting for it: a fault, unlike a refused human click.
+reportBotStuck
+  :: forall s m
+  . AI.Bot
+  -> String
+  -> HalogenM ComponentState Action s GameEvent m Unit
+reportBotStuck bot detail = H.raise $ ProblemOccurred $ BotStuck { bot: AI.botLabel bot, detail }
+
 playBotTurns
   :: forall s m
   . Log m
@@ -968,17 +1043,86 @@ playBotTurns
 playBotTurns audioContext = do
   cs <- H.get
   let
-    bots = AI.assignBotIndices cs.active.playerIndex cs.botConfig.botStrategies
     alreadyScheduled = maybe false (isPendingFor cs.active) cs.pendingBotPlay
-    hostIsSeated = cs.active.playerIndex < length cs.active.state.players
-    botToAct = if hostIsSeated then AI.findBotToAct bots cs.active.state else Nothing
+    botToAct = AI.findBotToAct (seatedBots cs) cs.active.state
   unless alreadyScheduled do
     cancelPendingBotPlay
     for_ botToAct \bot ->
-      AI.generateBotPlay bot cs.active.state >>= case _ of
-        Left e -> error $ "Bot error: " <> e
-        Right play -> scheduleBotPlay audioContext
-          { bot, play, i: cs.active.i, state: cs.active.state }
+      AI.generateBotDecision cs.learner.model bot cs.active.state >>= case _ of
+        Left e -> reportBotStuck bot e
+        Right { chosen: play, experience } -> scheduleBotPlay audioContext
+          { bot, play, i: cs.active.i, state: cs.active.state, experience }
+
+-- | The bots this page plays for: none while its player has no seat.
+seatedBots :: ComponentState -> Array AI.Bot
+seatedBots { active, botConfig } =
+  if active.playerIndex < length active.state.players
+  then AI.assignBotIndices active.playerIndex botConfig.botStrategies
+  else []
+
+-- | Every game state the page comes to show passes through here.
+gameShown
+  :: forall s m
+  . Log m
+  => Random m
+  => Audio m
+  => MonadAff m
+  => AudioContext
+  -> HalogenM ComponentState Action s GameEvent m Unit
+gameShown audioContext = do
+  learnFromGame
+  playBotTurns audioContext
+
+-- | Follows the Learning Bot's game. The moment it ends, tells whether
+-- | the bot learned from it, handing over the lesson when it did.
+learnFromGame
+  :: forall s m
+  . HalogenM ComponentState Action s GameEvent m Unit
+learnFromGame = do
+  cs <- H.get
+  let
+    over = isJust cs.active.state.result
+    learnerSeat = AI.learnerSeat $ seatedBots cs
+    followed = case cs.learner.episode, shownState cs <$ learnerSeat of
+      NothingSeen, Just state -> resume state cs.learner.saved
+      unresumable, _ -> unresumable
+    { episode, conclusion } = observe { step: cs.active.i, seat: learnerSeat, over } followed
+    concluded = conclusion <#> case _ of
+      Learned { seat, experience } ->
+        maybe (GameNotLearned NothingDecided) (GameLearned <<< { verdict: _, experience })
+          $ verdictFor seat cs.active.state
+      NotLearned gap -> GameNotLearned gap
+    shown = (report <$> conclusion) <|> (if over then cs.learner.report else Nothing)
+  H.modify_ _ { learner { episode = episode, report = shown } }
+  for_ concluded H.raise
+  keepEpisode
+
+-- | The game state shown, as a checkpoint marks it.
+shownState :: ComponentState -> Shown
+shownState cs =
+  { step: cs.active.i, game: cs.active.state, gamesLearned: gamesLearned cs.learner.model }
+
+-- | Has the room keep what the page now follows of the Learning Bot's game,
+-- | so a reload takes it up from here.
+keepEpisode
+  :: forall s m
+  . HalogenM ComponentState Action s GameEvent m Unit
+keepEpisode = do
+  cs <- H.get
+  let saved = checkpoint (shownState cs) cs.learner.episode
+  when (saved /= cs.learner.saved) do
+    H.modify_ _ { learner { saved = saved } }
+    H.raise $ SaveCheckpoint saved
+
+recordExperience
+  :: forall s m
+  . PendingBotPlay
+  -> HalogenM ComponentState Action s GameEvent m Unit
+recordExperience { bot, i, experience } =
+  when (bot.strategy == Learning) $ H.modify_ \cs -> cs
+    { learner
+      { episode = record { step: i, seat: bot.playerIndex } experience cs.learner.episode }
+    }
 
 scheduleBotPlay
   :: forall s m

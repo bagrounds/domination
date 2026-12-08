@@ -27,11 +27,14 @@ const contentTypes = {
 
 const listen = (server, port) => new Promise(resolve => server.listen(port, '127.0.0.1', resolve))
 
+// `substitute(path, file)` serves another file at a path from then on, as a
+// deploy does: pages already open keep what they loaded until they reload.
 const startStatic = async port => {
+  const substitutes = new Map()
   const server = createServer(async (request, response) => {
     const path = normalize(decodeURIComponent(new URL(request.url, 'http://x').pathname))
-    const file = join(root, path)
-    if (!file.startsWith(root)) {
+    const file = substitutes.get(path) ?? join(root, path)
+    if (!substitutes.has(path) && !file.startsWith(root)) {
       response.writeHead(403).end()
       return
     }
@@ -46,7 +49,11 @@ const startStatic = async port => {
     }
   })
   await listen(server, port)
-  return { url: `http://localhost:${port}`, close: () => server.close() }
+  return {
+    url: `http://localhost:${port}`,
+    substitute: (path, file) => substitutes.set(path, file),
+    close: () => server.close(),
+  }
 }
 
 const startRelay = async (port, journal) => {
