@@ -19,6 +19,78 @@ tags:
 
 ✅ **Recommendation:** give Domination a small, room-aware **Home** that makes four intentions easy to distinguish: **Continue**, **Join**, **Create**, and—only after its rules are safe—**Watch**. Preserve invite links as direct links into a room, make public discovery opt-in, and avoid turning the first screen into a complicated social dashboard.
 
+## 🎨 One Possible Home
+
+🖼️ This sketch shows the same room-aware front door on a wide screen and a phone: continue the current room first, join an opt-in waiting game, or create a game. Invite links still lead directly into their room; watching stays unavailable until spectator privacy is designed.
+
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 720" role="img" aria-labelledby="home-sketch-title home-sketch-desc">
+  <title id="home-sketch-title">Domination home screen sketch for desktop and phone</title>
+  <desc id="home-sketch-desc">Both layouts put Continue first, then Join and Create. They show an opt-in waiting room, direct invite-link guidance, and note that watching is not available yet.</desc>
+  <rect width="1080" height="720" rx="24" fill="#eef2ef"/>
+  <text x="28" y="48" fill="#41534a" font-family="system-ui, sans-serif" font-size="15" font-weight="700" letter-spacing="1.5">WIDE SCREEN</text>
+  <text x="760" y="48" fill="#41534a" font-family="system-ui, sans-serif" font-size="15" font-weight="700" letter-spacing="1.5">PHONE</text>
+
+  <rect x="24" y="66" width="710" height="620" rx="18" fill="#ffffff" stroke="#d4ddd7" stroke-width="2"/>
+  <text x="50" y="106" fill="#1e3228" font-family="system-ui, sans-serif" font-size="19" font-weight="800" letter-spacing="1">DOMINATION</text>
+  <text x="654" y="105" fill="#51645a" font-family="system-ui, sans-serif" font-size="14">Settings</text>
+  <text x="50" y="151" fill="#1e3228" font-family="system-ui, sans-serif" font-size="25" font-weight="750">Your next game, in one place.</text>
+  <text x="50" y="176" fill="#66776e" font-family="system-ui, sans-serif" font-size="14">Continue a room or find a new table.</text>
+
+  <rect x="50" y="194" width="658" height="112" rx="14" fill="#eaf3ed"/>
+  <text x="70" y="220" fill="#4a725b" font-family="system-ui, sans-serif" font-size="12" font-weight="800" letter-spacing="1">CONTINUE</text>
+  <text x="70" y="248" fill="#20362a" font-family="system-ui, sans-serif" font-size="19" font-weight="700">The Cedar Table</text>
+  <text x="70" y="276" fill="#53685b" font-family="system-ui, sans-serif" font-size="14">Your turn · 3 players</text>
+  <rect x="550" y="231" width="136" height="44" rx="9" fill="#356b48"/>
+  <text x="618" y="258" text-anchor="middle" fill="#ffffff" font-family="system-ui, sans-serif" font-size="15" font-weight="700">Resume game</text>
+
+  <rect x="50" y="320" width="318" height="108" rx="13" fill="#ffffff" stroke="#dce4de" stroke-width="2"/>
+  <text x="70" y="349" fill="#20362a" font-family="system-ui, sans-serif" font-size="18" font-weight="700">Join a game</text>
+  <text x="70" y="373" fill="#66776e" font-family="system-ui, sans-serif" font-size="13">Browse opt-in tables.</text>
+  <text x="70" y="405" fill="#356b48" font-family="system-ui, sans-serif" font-size="14" font-weight="700">Find a table →</text>
+  <rect x="382" y="320" width="326" height="108" rx="13" fill="#ffffff" stroke="#dce4de" stroke-width="2"/>
+  <text x="402" y="349" fill="#20362a" font-family="system-ui, sans-serif" font-size="18" font-weight="700">Create a game</text>
+  <text x="402" y="373" fill="#66776e" font-family="system-ui, sans-serif" font-size="13">Start quickly; adjust setup if you like.</text>
+  <text x="402" y="405" fill="#356b48" font-family="system-ui, sans-serif" font-size="14" font-weight="700">Create game →</text>
+
+  <text x="50" y="462" fill="#20362a" font-family="system-ui, sans-serif" font-size="17" font-weight="700">Open games</text>
+  <text x="708" y="462" text-anchor="end" fill="#738279" font-family="system-ui, sans-serif" font-size="12">OPT-IN · WAITING FOR PLAYERS</text>
+  <rect x="50" y="478" width="658" height="60" rx="10" fill="#f7f9f7" stroke="#e2e8e3"/>
+  <text x="68" y="503" fill="#20362a" font-family="system-ui, sans-serif" font-size="15" font-weight="700">Sunroom</text>
+  <text x="68" y="523" fill="#66776e" font-family="system-ui, sans-serif" font-size="12">Hosted by Mira · 2 of 4 seats</text>
+  <text x="686" y="514" text-anchor="end" fill="#356b48" font-family="system-ui, sans-serif" font-size="14" font-weight="700">Join</text>
+  <text x="50" y="572" fill="#51645a" font-family="system-ui, sans-serif" font-size="13">Have an invite link? Open it to enter that room directly.</text>
+  <text x="50" y="616" fill="#78877e" font-family="system-ui, sans-serif" font-size="12">Watching is not available yet · spectator privacy needs design</text>
+
+  <rect x="758" y="66" width="298" height="620" rx="24" fill="#ffffff" stroke="#d4ddd7" stroke-width="2"/>
+  <text x="780" y="103" fill="#1e3228" font-family="system-ui, sans-serif" font-size="16" font-weight="800" letter-spacing=".8">DOMINATION</text>
+  <text x="780" y="141" fill="#1e3228" font-family="system-ui, sans-serif" font-size="20" font-weight="750">Welcome back</text>
+  <text x="780" y="162" fill="#66776e" font-family="system-ui, sans-serif" font-size="12">Pick up where you left off.</text>
+  <rect x="780" y="180" width="254" height="93" rx="12" fill="#eaf3ed"/>
+  <text x="796" y="201" fill="#4a725b" font-family="system-ui, sans-serif" font-size="10" font-weight="800" letter-spacing=".8">CONTINUE</text>
+  <text x="796" y="225" fill="#20362a" font-family="system-ui, sans-serif" font-size="15" font-weight="700">The Cedar Table</text>
+  <text x="796" y="246" fill="#53685b" font-family="system-ui, sans-serif" font-size="11">Your turn · 3 players</text>
+  <rect x="922" y="235" width="96" height="26" rx="7" fill="#356b48"/>
+  <text x="970" y="253" text-anchor="middle" fill="#ffffff" font-family="system-ui, sans-serif" font-size="11" font-weight="700">Resume</text>
+
+  <rect x="780" y="286" width="254" height="48" rx="10" fill="#ffffff" stroke="#dce4de" stroke-width="2"/>
+  <text x="796" y="307" fill="#20362a" font-family="system-ui, sans-serif" font-size="14" font-weight="700">Join a game</text>
+  <text x="796" y="324" fill="#66776e" font-family="system-ui, sans-serif" font-size="10">Browse opt-in tables →</text>
+  <rect x="780" y="344" width="254" height="48" rx="10" fill="#ffffff" stroke="#dce4de" stroke-width="2"/>
+  <text x="796" y="365" fill="#20362a" font-family="system-ui, sans-serif" font-size="14" font-weight="700">Create a game</text>
+  <text x="796" y="382" fill="#66776e" font-family="system-ui, sans-serif" font-size="10">Start with a quick setup →</text>
+
+  <text x="780" y="422" fill="#20362a" font-family="system-ui, sans-serif" font-size="14" font-weight="700">Open games</text>
+  <rect x="780" y="434" width="254" height="58" rx="9" fill="#f7f9f7" stroke="#e2e8e3"/>
+  <text x="794" y="456" fill="#20362a" font-family="system-ui, sans-serif" font-size="12" font-weight="700">Sunroom</text>
+  <text x="794" y="476" fill="#66776e" font-family="system-ui, sans-serif" font-size="10">Mira · 2 of 4 seats</text>
+  <text x="1018" y="466" text-anchor="end" fill="#356b48" font-family="system-ui, sans-serif" font-size="12" font-weight="700">Join</text>
+  <text x="780" y="520" fill="#51645a" font-family="system-ui, sans-serif" font-size="11">Invite links open their room directly.</text>
+  <rect x="780" y="541" width="254" height="54" rx="9" fill="#f4f6f4"/>
+  <text x="794" y="563" fill="#66776e" font-family="system-ui, sans-serif" font-size="10" font-weight="700">WATCHING NOT AVAILABLE YET</text>
+  <text x="794" y="581" fill="#78877e" font-family="system-ui, sans-serif" font-size="10">Spectator privacy needs design.</text>
+  <text x="780" y="638" fill="#738279" font-family="system-ui, sans-serif" font-size="11">☰  Home     ·     ⚙  Settings</text>
+</svg>
+
 ## 🧭 What Domination Does Today
 
 🎮 Domination currently opens the game view, not a separate home. `Main.render` shows Settings only when its menu is open, but always mounts the game component ([source](https://github.com/bagrounds/domination/blob/6d5c882dacba1ec7a114c885869a36ef8282187b/src/Main.purs#L187-L205)). During initialization, the app restores the current room's saved game before configuring bots; when a game room has no saved game, it opens Settings on the Game tab ([source](https://github.com/bagrounds/domination/blob/6d5c882dacba1ec7a114c885869a36ef8282187b/src/Main.purs#L472-L480)).
