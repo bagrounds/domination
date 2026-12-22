@@ -11,6 +11,8 @@ module Domination.Data.RoomRecord
   ( Decision(..)
   , Found
   , Generation
+  , KeptRecord
+  , KeptRoom
   , RoomRecord
   , Revision
   , databaseName
@@ -48,6 +50,14 @@ type Revision =
   , deletes :: Array String
   , generations :: Array Generation
   }
+
+-- | A record as the database holds it now. `savedAt` is when it was last
+-- | written, in milliseconds since the epoch; a record that came from
+-- | somewhere that keeps no time has none.
+type KeptRecord = { key :: String, value :: String, savedAt :: Maybe Number }
+
+-- | Some of the records the database keeps of one room, by the room's scope.
+type KeptRoom = { room :: String, records :: Array KeptRecord }
 
 data Decision = Commit Revision | Abandon
 

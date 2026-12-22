@@ -15,6 +15,7 @@ import Domination.Data.AI.Strategy (Strategy)
 import Domination.Data.Card (CardSpec)
 import Domination.Data.Problem (Problem)
 import Domination.Data.Retheme (RenameTarget)
+import Domination.Data.Room (Room)
 import Domination.Data.StorageError (SaveError)
 import Domination.Data.StorageInventory (Locator, Selection)
 import Domination.UI.Domination.GameEvent (GameEvent)
@@ -67,8 +68,10 @@ data AppAction
   | CopyStoredValue Locator
   | CreateRoom
   | LeaveRoom
-  | RoomChanged
-  | CopyInviteLink
+  | RouteChanged
+  | CopyInviteLink Room
+  | WriteInvite String
+  | AcceptInvite
   | ProposeRename RenameTarget String
   | CopyRenameMapping
   | ClearRenameProposals

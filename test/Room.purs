@@ -17,7 +17,7 @@ import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
 import Domination.Data.Cards as Cards
 import Domination.Data.Game as Game
-import Domination.Data.Room (Admission(..), Header(..), HeaderError(..), Room(..), RoomCode, admission, channelName, generatedRoomCodeLength, maxRoomCodeLength, parseHeader, parseRoomHash, printHeader, roomCode, roomCodeAlphabet, roomCodeFromIndices, roomFromHash, roomHash, scopedKey, unRoomCode)
+import Domination.Data.Room (Admission(..), Header(..), HeaderError(..), Room(..), RoomCode, admission, channelName, generatedRoomCodeLength, maxRoomCodeLength, parseHeader, printHeader, roomCode, roomCodeAlphabet, roomCodeFromIndices, scopedKey, unRoomCode)
 import Data.Lens.Getter (view)
 import Effect (Effect)
 import Message (RemoteMessage(..), WireMessage)
@@ -31,7 +31,7 @@ room_tests :: Array EffectTest
 room_tests =
   header_tests
     <> room_code_tests
-    <> room_hash_tests
+    <> channel_tests
     <> storage_tests
     <> wire_compatibility_tests
 
@@ -176,34 +176,14 @@ room_code_tests =
 isLowerAlphaNum :: Char -> Boolean
 isLowerAlphaNum c = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
 
--- ── URL fragment ──
+-- ── Transport channel ──
 
-room_hash_tests :: Array EffectTest
-room_hash_tests =
-  [ { name: "∀ room: roomFromHash (roomHash r) = r"
-    , test: quick_check 500 do
-        room <- roomGen
-        pure $ assertEquals (roomFromHash $ roomHash room) room
-    }
-  , { name: "∀ fragment: anything that is not a valid room link is the global room"
-    , test: quick_check 500 do
-        fragment <- stringOf 0 40 anyCharGen
-        pure $ case parseRoomHash ("#" <> fragment) of
-          Right (GameRoom code) -> assertEquals fragment ("room=" <> unRoomCode code)
-          Right GlobalRoom -> assertEquals fragment ""
-          Left _ -> assertEquals (roomFromHash $ "#" <> fragment) GlobalRoom
-    }
-  , { name: "examples of room links"
+channel_tests :: Array EffectTest
+channel_tests =
+  [ { name: "the global room keeps its channel name, and each game room has its own"
     , test: pure $ all_success
-        [ assertEquals (parseRoomHash "") (Right GlobalRoom)
-        , assertEquals (parseRoomHash "#") (Right GlobalRoom)
-        , assertEquals (parseRoomHash "#room=k7m2x9qp") (Right $ gameRoom "k7m2x9qp")
-        , assertEquals (parseRoomHash "room=K7M2X9QP") (Right $ gameRoom "k7m2x9qp")
-        , assertEquals (parseRoomHash "#room=<script>") (Left "room=<script>")
-        , assertEquals (parseRoomHash "#other") (Left "other")
-        , assertEquals (roomHash $ gameRoom "k7m2x9qp") "#room=k7m2x9qp"
-        , assertEquals (roomHash GlobalRoom) ""
-        , assertEquals (channelName GlobalRoom) "global-dev"
+        [ assertEquals (channelName GlobalRoom) "global-dev"
+        , assertEquals (channelName $ gameRoom "k7m2x9qp") "global-dev/k7m2x9qp"
         ]
     }
   ]

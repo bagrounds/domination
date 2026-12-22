@@ -26,9 +26,6 @@ module Domination.Data.Room
   , parseHeader
   , admission
   , scopedKey
-  , parseRoomHash
-  , roomFromHash
-  , roomHash
   , channelName
   ) where
 
@@ -219,26 +216,6 @@ scopedKey :: Room -> String -> String
 scopedKey = case _ of
   GlobalRoom -> identity
   GameRoom code -> append ("room/" <> unRoomCode code <> "/")
-
-roomHashPrefix :: String
-roomHashPrefix = "room="
-
--- | `location.hash` → room. `Left` carries a fragment that is not a valid room.
-parseRoomHash :: String -> Either String Room
-parseRoomHash hash = case withoutHash of
-  "" -> Right GlobalRoom
-  fragment -> note fragment
-    $ GameRoom <$> (stripPrefix (Pattern roomHashPrefix) fragment >>= roomCode)
-  where
-    withoutHash = maybe hash identity $ stripPrefix (Pattern "#") hash
-
-roomFromHash :: String -> Room
-roomFromHash = either (const GlobalRoom) identity <<< parseRoomHash
-
-roomHash :: Room -> String
-roomHash = case _ of
-  GlobalRoom -> ""
-  GameRoom code -> "#" <> roomHashPrefix <> unRoomCode code
 
 -- | Channel name handed to the transport. The WebSocket relay ignores it;
 -- | a Bugout transport uses it as the swarm name.

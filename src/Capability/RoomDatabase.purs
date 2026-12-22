@@ -17,14 +17,16 @@ module Domination.Capability.RoomDatabase
   , readKeys
   , readRoom
   , revise
+  , rooms
   ) where
 
 import Prelude
 
 import Data.Either (Either(..))
 import Data.Generic.Rep (class Generic)
+import Data.Maybe (Maybe(..))
 import Data.Show.Generic (genericShow)
-import Domination.Data.RoomRecord (Decision(..), Found, Revision, databaseName, noRevision)
+import Domination.Data.RoomRecord (Decision(..), Found, KeptRoom, Revision, databaseName, noRevision)
 import Domination.Data.StorageError (BrowserFailure)
 import Effect (Effect)
 import Effect.Aff (Aff, Milliseconds(..))
@@ -67,6 +69,13 @@ foreign import reviseImpl
 foreign import readImpl :: Connection -> { scopes :: Array String, keys :: Array String } -> Failable Found
 
 foreign import listImpl :: Connection -> Failable (Array Listed)
+
+foreign import roomsImpl
+  :: (forall a. a -> Maybe a)
+  -> (forall a. Maybe a)
+  -> Connection
+  -> (String -> Array String)
+  -> Failable (Array KeptRoom)
 
 -- | Runs `listener` when another page takes the database away from this
 -- | connection.
@@ -132,3 +141,8 @@ readKeys connection keys = failable $ readImpl connection { scopes: [], keys }
 -- | Every record's key, room and size.
 list :: Connection -> Aff (Either BrowserFailure (Array Listed))
 list = failable <<< listImpl
+
+-- | Every room the database holds anything of, by its scope, with its
+-- | records at the keys `keysOf` names for that scope, as of one moment.
+rooms :: Connection -> (String -> Array String) -> Aff (Either BrowserFailure (Array KeptRoom))
+rooms connection = failable <<< roomsImpl Just Nothing connection

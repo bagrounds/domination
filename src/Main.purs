@@ -13,7 +13,7 @@ module Main where
 import Prelude
 
 import AppAction (AppAction(..))
-import AppState (AppState, CardSpecSelection, MailboxSession, SettingsTab(..), _botDelay, _mailbox, _mailboxUrl, defaultMailboxUrl, _chatNumber, _connectedClients, _connectionCount, _debugReport, _dominationConfig, _id, _inviteBaseUrl, _kingdom, _longGame, _maybeAudioContext, _maybeBroadcaster, _message, _relayReachable, _messages, _renameProposals, _room, _roomNotice, _serverUrl, _settingsTab, _showMenu, _username, _usernames, addBot, clampBotDelay, defaultKingdom, defaultServerUrl, knowing, newApp, normalizeRoster, removeBot, setPlayerCount, setPlayerIndex, upgradeSelection)
+import AppState (AppState, CardSpecSelection, MailboxSession, SettingsTab(..), _botDelay, _mailbox, _mailboxUrl, defaultMailboxUrl, _chatNumber, _connectedClients, _connectionCount, _debugReport, _dominationConfig, _id, _inviteBaseUrl, _kingdom, _longGame, _maybeAudioContext, _maybeBroadcaster, _message, _relayReachable, _messages, _renameProposals, _serverUrl, _settingsTab, _showMenu, _username, _usernames, addBot, arrived, clampBotDelay, defaultKingdom, defaultServerUrl, knowing, newApp, normalizeRoster, removeBot, setPlayerCount, setPlayerIndex, upgradeSelection)
 import DebugLog as DebugLog
 import Audio.WebAudio.Types (AudioContext)
 import Control.Monad.State (class MonadState)
@@ -47,7 +47,7 @@ import Domination.Capability.Log (class Log, error, log)
 import Domination.Capability.Mailbox (class Mailbox, isDocumentVisible, requestMailbox, wallClock)
 import Domination.Capability.Random (class Random, randomElement, randomIntBetween, shuffle)
 import Domination.Capability.RoomStore (RoomStore)
-import Domination.Capability.Storage (class Storage, databaseFault, lateFailures, load, openRoomStore, save)
+import Domination.Capability.Storage (class Storage, databaseFault, keptRooms, lateFailures, load, openRoomStore, save)
 import Domination.Capability.Timer (class Timer, createTimer)
 import Domination.Capability.WireCodec (class WireCodec, readWire, writeWire)
 import Domination.Data.Backoff as Backoff
@@ -55,6 +55,7 @@ import Domination.Data.BugForm as BugForm
 import Domination.Data.Card (CardSpec)
 import Domination.Data.Chat (ChatEntry(..), chatLimits, emptyChat, record, recordPlay)
 import Domination.Data.Game (Game)
+import Domination.Data.Home (entries)
 import Domination.Data.LogicalClock (Verdict(..), judge, savedBeforeVersions, senderVersion, tick, versionSender)
 import Domination.Data.Notices (dismiss, notice, showing, summary)
 import Domination.Data.Problem (Problem(..), headline, consequence, loadProblem, message, saveProblem)
@@ -66,7 +67,9 @@ import Domination.Data.Mailbox (Delivery(..), Dirty(..), PullOutcome(..), Settle
 import Domination.Data.Resync (Occasion(..), Reaction(..), clockAt, hiddenFor, initialMarks, reactions)
 import Domination.Data.Resync as Resync
 import Domination.Data.Retheme (Proposals, proposeRename, renameMapping)
-import Domination.Data.Room (Admission(..), Header(..), Room(..), admission, channelName, generateRoomCode, headerSender, isGameRoom, parseHeader, parseRoomHash, printHeader, roomFromHash, roomHash)
+import Domination.Data.Room (Admission(..), Header(..), Room(..), admission, channelName, generateRoomCode, headerSender, isGameRoom, parseHeader, printHeader)
+import Domination.Data.Route (Arrival, Route(..), arrive, invitation, routeHash, routeRoom)
+import Domination.Data.SavedGame (SavedGame, seatTaken)
 import Domination.Env (env)
 import Domination.UI.Chat as Chat
 import Domination.UI.Css as Css
@@ -81,6 +84,7 @@ import Domination.UI.Domination.ActiveState as ActiveState
 import Domination.UI.Domination.GameEvent (GameEvent(GameLearned, GameNotLearned, NewState, SaveCheckpoint, SaveGame, Undo))
 import Domination.UI.Domination.GameEvent as GameEvent
 import Domination.UI.Domination.ActiveState (ActiveState)
+import Domination.UI.Home as Home
 import Domination.UI.Icons as Icons
 import Domination.UI.Settings as Settings
 import Domination.UI.Storage as Storage
@@ -139,13 +143,14 @@ main = launchAff_ $ do
   liftEffect $ FFI.registerServiceWorker
   audioContext <- liftEffect $ runAudioM newAudioContext
   -- The room is read here, before the game starts, so no later load waits.
-  roomStore <- openRoomStore =<< liftEffect (roomFromHash <$> runDomM locationHash)
+  arrival <- liftEffect $ arrive <$> runDomM locationHash
+  roomStore <- openRoomStore $ routeRoom arrival.route
   HA.awaitLoad
   body <- HA.awaitBody
-  void $ runUI (root roomStore audioContext) unit body
+  void $ runUI (root roomStore arrival audioContext) unit body
 
-root :: forall s query o. RoomStore -> AudioContext -> Component query o s Aff
-root roomStore audioContext = H.hoist (runAppM $ env roomStore) (component audioContext)
+root :: forall s query o. RoomStore -> Arrival -> AudioContext -> Component query o s Aff
+root roomStore arrival audioContext = H.hoist (runAppM $ env roomStore) (component arrival audioContext)
 
 component
   :: forall m s query o
@@ -161,9 +166,10 @@ component
   => Timer m
   => Mailbox m
   => MonadAff m
-  => AudioContext
+  => Arrival
+  -> AudioContext
   -> Component query o s m
-component audioContext =
+component arrival audioContext =
   H.mkComponent { eval, initialState, render: render audioContext }
   where
   eval = H.mkEval H.defaultEval
@@ -171,7 +177,7 @@ component audioContext =
     , initialize = Just Initialize
     , finalize = Just Finalize
     }
-  initialState _ = newApp
+  initialState _ = arrived arrival newApp
 
 render
   :: forall c m
@@ -184,7 +190,8 @@ render
   => AudioContext
   -> AppState
   -> HTML (Domination.Component GameQuery c m AppAction) AppAction
-render audioContext state = HH.main_ $
+render audioContext state = HH.main
+  [ HP.classes $ screenClasses state.route ]
   [ HH.div
     [ HP.id $ remoteMessageTarget
     , HE.handler (EventType "purescript") ReceiveRemoteMessage
@@ -195,7 +202,9 @@ render audioContext state = HH.main_ $
   , if state.showMenu
     then Settings.render state
     else Settings.renderEmpty
+  , renderHomeButton state.route
   , renderSettingsButton
+  , renderHome state
   , HH.slot
       Domination._component
       (AreaSlot GameArea)
@@ -288,6 +297,29 @@ renderConnections { relayReachable, connectionCount }
       ]
       [ HH.text "…" ]
 
+-- | Home covers the game the page still holds: the game stays where it is
+-- | on the page, and only stops being shown.
+screenClasses :: Route -> Array H.ClassName
+screenClasses = case _ of
+  Home -> [ Css.atHome ]
+  Into _ -> []
+
+renderHome :: forall w. AppState -> HTML w AppAction
+renderHome state = case state.route of
+  Home -> Home.render state
+  Into _ -> HH.text ""
+
+renderHomeButton :: forall w i. Route -> HTML w i
+renderHomeButton = case _ of
+  Home -> HH.text ""
+  Into _ -> HH.a
+    [ HP.class_ Css.homeButton
+    , HP.href $ routeHash Home
+    , HP.title "Home"
+    , HH.attr (H.AttrName "aria-label") "Home"
+    ]
+    [ Icons.home ]
+
 renderSettingsButton :: forall w. HTML w AppAction
 renderSettingsButton = HH.button
   [ HP.class_ Css.settingsButton
@@ -338,12 +370,19 @@ handleAction
 handleAction audioContext = case _ of
   Initialize -> do
     log "Initialize"
-    problemTarget <- toEventTarget <$> window
+    page <- toEventTarget <$> window
     H.subscribe' \_ ->
       eventListener
         (EventType DebugLog.problemEvent)
-        problemTarget
+        page
         \event -> Just $ ProblemOccurred $ Unexpected { detail: FFI.detail event }
+    -- Heard from the start: a link followed while the rest of this waits
+    -- for the relay must still lead somewhere.
+    H.subscribe' \_ ->
+      eventListener
+        (EventType "hashchange")
+        page
+        \_ -> Just RouteChanged
     void $ H.subscribe <<< map SaveFailed =<< lateFailures
     eUuid <- load (OnDevice PlayerId)
     uuid <- case eUuid of
@@ -364,14 +403,11 @@ handleAction audioContext = case _ of
         pure $ emoji <> "lurker" <> emoji
       Right u -> pure u
 
-    eRoom <- parseRoomHash <$> locationHash
+    { room, roomNotice } <- H.get
     inviteBaseUrl <- pageBaseUrl
-    let room = either (const GlobalRoom) identity eRoom
-    either (log <<< append "Initialize: ignoring invalid room link: ") (const $ pure unit) eRoom
+    traverse_ (log <<< append "Initialize: ignoring invalid room link: ") roomNotice
     log $ "Initialize: room: " <> show room
-    H.modify_ $ (_room .~ room)
-      >>> (_roomNotice .~ either Just (const Nothing) eRoom)
-      >>> (_inviteBaseUrl .~ inviteBaseUrl)
+    H.modify_ $ _inviteBaseUrl .~ inviteBaseUrl
     fault <- databaseFault
     H.modify_ _ { databaseFault = fault }
     traverse_ (reportProblem <<< GameDatabaseUnavailable) fault
@@ -447,6 +483,7 @@ handleAction audioContext = case _ of
       >>> (_maybeAudioContext .~ Just audioContext)
       >>> (_messages .~ messages)
       >>> (_renameProposals .~ renameProposals)
+    takeSeat
     log "Initialize: done modifying a bunch of stuff..."
     -- Rewrites a chat saved in the old format, which held a game per play.
     when (isRight eMessages) $ saveChat >>= reportSaveFailure
@@ -479,6 +516,7 @@ handleAction audioContext = case _ of
     resumeLearning
     configureBots
     log "Initialize: done loading game..."
+    showHome
 
     eServerUrl <- load (OnDevice ServerUrl)
     serverUrl <- case eServerUrl of
@@ -523,12 +561,6 @@ handleAction audioContext = case _ of
 
     H.subscribe' \_ ->
       eventListener
-        (EventType "hashchange")
-        (toEventTarget w)
-        \_ -> Just RoomChanged
-
-    H.subscribe' \_ ->
-      eventListener
         (EventType "storage")
         (toEventTarget w)
         \_ -> Just StorageChanged
@@ -558,6 +590,7 @@ handleAction audioContext = case _ of
   ToggleMenu -> do
     H.modify_ $ _showMenu %~ not
     void refreshDebugReport
+    showHome
 
   WritePlayerIndex index -> updateRoster $ setPlayerIndex index
 
@@ -662,19 +695,32 @@ handleAction audioContext = case _ of
 
   CreateRoom -> generateRoomCode >>= maybe
     (reportProblem RoomNotCreated)
-    (setLocationHash <<< roomHash <<< GameRoom)
+    (follow <<< Into <<< GameRoom)
 
-  LeaveRoom -> setLocationHash $ roomHash GlobalRoom
+  LeaveRoom -> follow Home
 
-  RoomChanged -> do
-    current <- H.gets _.room
-    next <- roomFromHash <$> locationHash
-    log $ "RoomChanged: " <> show current <> " -> " <> show next
-    when (next /= current) reload
+  RouteChanged -> do
+    current <- H.gets _.route
+    arrival <- arrive <$> locationHash
+    log $ "RouteChanged: " <> show current <> " -> " <> show arrival.route
+    if routeRoom arrival.route /= routeRoom current
+    then reload
+    else do
+      H.modify_ $ arrived arrival
+      showHome
 
-  CopyInviteLink -> do
-    { inviteBaseUrl, room } <- H.get
-    liftEffect $ FFI.copyToClipboard $ inviteBaseUrl <> roomHash room
+  CopyInviteLink room -> do
+    inviteBaseUrl <- H.gets _.inviteBaseUrl
+    liftEffect $ FFI.copyToClipboard $ inviteBaseUrl <> routeHash (Into room)
+    H.modify_ _ { home { copied = Just room } }
+
+  WriteInvite invite -> H.modify_ _ { home { invite = invite, inviteRefused = false } }
+
+  AcceptInvite -> H.gets (invitation <<< _.home.invite) >>= maybe
+    (H.modify_ _ { home { inviteRefused = true } })
+    \room -> do
+      H.modify_ _ { home { invite = "" } }
+      follow $ Into room
 
   ProposeRename target text -> do
     { renameProposals } <- H.modify $ _renameProposals %~ proposeRename target text
@@ -692,10 +738,12 @@ handleAction audioContext = case _ of
     config <- H.gets _.dominationConfig
     queryGame $ StartNewGameRequest config
     H.modify_ $ _showMenu .~ false
+    showGame
 
   LoadGameRequest -> do
     loadGame CurrentGame
     H.modify_ $ _showMenu .~ false
+    showGame
 
   WriteServerUrl serverUrl -> do
     save (OnDevice ServerUrl) serverUrl >>= reportSaveFailure
@@ -720,6 +768,7 @@ handleAction audioContext = case _ of
     then do
       H.modify_ _ { resync = Resync.shown marks }
       resync $ Shown $ hiddenFor at marks
+      showHome
     else H.modify_ _ { resync = Resync.hidden at marks }
 
   NetworkRegained -> resync NetworkBack
@@ -911,6 +960,7 @@ handleAction audioContext = case _ of
       H.modify_ \st -> st { failedSaves = recordSaveAttempt activeState.i historySave st.failedSaves }
       reportSaveFailure historySave
       save (InRoom room CurrentGame) activeState >>= reportSaveFailure
+      whenM atHome readSavedGame
     queryGame state = do
       _ <- H.query
         Domination._component
@@ -938,10 +988,38 @@ handleAction audioContext = case _ of
       modifyStoragePanel _ { snapshot = Just { discovery, scope, online } }
     updateRoster changeRoster = do
       H.modify_ $ _dominationConfig %~ changeRoster
-      { nextPlayerIndex, nextPlayerCount, botStrategies } <- H.gets _.dominationConfig
+      { room, dominationConfig: { nextPlayerIndex, nextPlayerCount, botStrategies } } <- H.get
       save (OnDevice PlayerIndex) nextPlayerIndex >>= reportSaveFailure
       save (OnDevice PlayerCount) nextPlayerCount >>= reportSaveFailure
       save (OnDevice BotStrategies) botStrategies >>= reportSaveFailure
+      save (InRoom room Seat) nextPlayerIndex >>= reportSaveFailure
+    -- A room keeps the seat this device takes in it, so that each of the
+    -- games Home leads to is shown from its own seat: the seat chosen
+    -- there, or else the seat of its saved game, or else the seat last
+    -- chosen anywhere. Sitting down in a game room is what lists it at Home.
+    takeSeat = do
+      room <- H.gets _.room
+      chosen <- hush <$> load (InRoom room Seat)
+      (game :: Maybe SavedGame) <- hush <$> load (InRoom room CurrentGame)
+      traverse_ (\seat -> H.modify_ $ _dominationConfig %~ setPlayerIndex seat) $ seatTaken { chosen, game }
+      seat <- H.gets _.dominationConfig.nextPlayerIndex
+      when (isGameRoom room && chosen /= Just seat)
+        $ save (InRoom room Seat) seat >>= reportSaveFailure
+    follow = setLocationHash <<< routeHash
+    atHome = H.gets $ eq Home <<< _.route
+    -- A game started or loaded from Home is shown, in the room it is in.
+    showGame = whenM atHome $ follow <<< Into =<< H.gets _.room
+    -- Home is read again each time it comes into view: other pages save
+    -- rooms too.
+    showHome = whenM (H.gets \st -> st.route == Home && not st.showMenu) do
+      readSavedGame
+      readAt <- wallClock
+      games <- liftAff $ entries <$> keptRooms
+      H.modify_ _ { home { games = Just games, readAt = readAt, copied = Nothing } }
+    readSavedGame = do
+      room <- H.gets _.room
+      here <- hush <$> load (InRoom room CurrentGame)
+      H.modify_ _ { home { here = here } }
     configureBots = do
       { botStrategies, botDelay } <- H.gets _.dominationConfig
       queryGame $ ConfigureBots { botStrategies, botDelay }

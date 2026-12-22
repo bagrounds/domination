@@ -64,6 +64,7 @@ roomKeyGen = oneOf $ NEA.cons' (pure CurrentGame)
   , pure MailboxSync
   , pure GameVersion
   , pure LearnerCheckpoint
+  , pure Seat
   ]
 
 deviceKeyGen :: Gen DeviceKey
