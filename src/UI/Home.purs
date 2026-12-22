@@ -89,17 +89,21 @@ renderJoin { invite, inviteRefused } = HH.section_
 
 renderGames :: forall w. HomeScreen -> HTML w AppAction
 renderGames home = HH.section_
-  [ HH.h2_ [ HH.text "Your games" ]
-  , case home.games of
-      Looking -> hint "Looking for your games…"
-      Listed [] -> hint "No games on this device yet."
-      Listed games -> HH.ul_ $ renderGame home <$> games
-      Unavailable reason -> HH.p
-        [ HP.class_ Css.homeNotice
-        , HP.attr (HH.AttrName "role") "alert"
+  $ [ HH.h2_ [ HH.text "Your games" ] ]
+  <> case home.games of
+      Looking -> [ hint "Looking for your games…" ]
+      Listed [] -> [ hint "No games on this device yet." ]
+      Listed games ->
+        [ HH.ul_ $ renderGame home <$> games
+        , hint "Each as this device last saw it. Opening a game catches it up."
         ]
-        [ HH.text $ "Couldn't read the games saved on this device (" <> reason <> ")." ]
-  ]
+      Unavailable reason ->
+        [ HH.p
+          [ HP.class_ Css.homeNotice
+          , HP.attr (HH.AttrName "role") "alert"
+          ]
+          [ HH.text $ "Couldn't read the games saved on this device (" <> reason <> ")." ]
+        ]
 
 renderGame :: forall w. HomeScreen -> Entry -> HTML w AppAction
 renderGame { readAt, copied } kept@{ code, savedAt } = renderRoom

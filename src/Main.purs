@@ -376,8 +376,8 @@ handleAction audioContext = case _ of
         (EventType DebugLog.problemEvent)
         page
         \event -> Just $ ProblemOccurred $ Unexpected { detail: FFI.detail event }
-    -- Heard from the start: a link followed while the rest of this waits
-    -- for the relay must still lead somewhere.
+    -- Heard from the start, so that a link followed while the page is
+    -- still starting leads somewhere.
     H.subscribe' \_ ->
       eventListener
         (EventType "hashchange")

@@ -17,6 +17,8 @@ foreign import data Connection :: Type
 
 foreign import showConnection :: Connection -> String
 
+-- | Hands the connection over at once, before its first socket has opened.
+-- | `Left` only when no socket can be made at all, as with a malformed URL.
 makeConnection
   :: String -- remote message target
   -> String -- serverUrl
