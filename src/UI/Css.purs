@@ -246,6 +246,8 @@ home :: ClassName
 home = ClassName "home"
 homeScreen :: ClassName
 homeScreen = ClassName "home-screen"
+homeContent :: ClassName
+homeContent = ClassName "home-content"
 homeNotice :: ClassName
 homeNotice = ClassName "home-notice"
 homeNewGame :: ClassName

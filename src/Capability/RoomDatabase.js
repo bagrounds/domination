@@ -251,8 +251,6 @@ export const listImpl = connection => left => right =>
     return () => listed
   })
 
-const savedAtOf = (just, nothing) => ({ savedAt }) => Number.isFinite(savedAt) ? just(savedAt) : nothing
-
 // Every room the database holds anything of, each with its records at the
 // keys `keysOf` names for it and when they were last written. Rooms are
 // found by walking the room index's keys, so no other record is read.
@@ -260,6 +258,8 @@ export const roomsImpl = just => nothing => connection => keysOf => left => righ
   transact(connection, 'readonly', {}, left, right, transaction => {
     const entries = transaction.objectStore(entriesStore)
     const rooms = []
+    const keptRecord = ({ key, value, savedAt }) =>
+      ({ key, value, savedAt: Number.isFinite(savedAt) ? just(savedAt) : nothing })
     const walk = entries.index(roomIndex).openKeyCursor(null, 'nextunique')
     walk.onsuccess = () => {
       const cursor = walk.result
@@ -272,9 +272,7 @@ export const roomsImpl = just => nothing => connection => keysOf => left => righ
           const request = entries.get(key)
           request.onsuccess = () => {
             const record = request.result
-            if (isRecord(record) && record.room === room) {
-              records.push({ key: record.key, value: record.value, savedAt: savedAtOf(just, nothing)(record) })
-            }
+            if (isRecord(record) && record.room === room) records.push(keptRecord(record))
           }
         })
       }

@@ -33,6 +33,7 @@ import Data.Generic.Rep (class Generic)
 import Data.Maybe (Maybe(..), maybe)
 import Data.Show.Generic (genericShow)
 import Data.String as String
+import Effect.Aff (Milliseconds)
 
 -- | `key` is the printed storage key, `room` the room's scope
 -- | (Domination.Data.RoomScope), and `value` the JSON text exactly as
@@ -52,9 +53,9 @@ type Revision =
   }
 
 -- | A record as the database holds it now. `savedAt` is when it was last
--- | written, in milliseconds since the epoch; a record that came from
--- | somewhere that keeps no time has none.
-type KeptRecord = { key :: String, value :: String, savedAt :: Maybe Number }
+-- | written, since the epoch; a record that came from somewhere that keeps
+-- | no time has none.
+type KeptRecord = { key :: String, value :: String, savedAt :: Maybe Milliseconds }
 
 -- | Some of the records the database keeps of one room, by the room's scope.
 type KeptRoom = { room :: String, records :: Array KeptRecord }

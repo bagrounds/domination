@@ -71,8 +71,8 @@ foreign import readImpl :: Connection -> { scopes :: Array String, keys :: Array
 foreign import listImpl :: Connection -> Failable (Array Listed)
 
 foreign import roomsImpl
-  :: (forall a. a -> Maybe a)
-  -> (forall a. Maybe a)
+  :: (Number -> Maybe Milliseconds)
+  -> Maybe Milliseconds
   -> Connection
   -> (String -> Array String)
   -> Failable (Array KeptRoom)
@@ -145,4 +145,4 @@ list = failable <<< listImpl
 -- | Every room the database holds anything of, by its scope, with its
 -- | records at the keys `keysOf` names for that scope, as of one moment.
 rooms :: Connection -> (String -> Array String) -> Aff (Either BrowserFailure (Array KeptRoom))
-rooms connection = failable <<< roomsImpl Just Nothing connection
+rooms connection = failable <<< roomsImpl (Just <<< Milliseconds) Nothing connection

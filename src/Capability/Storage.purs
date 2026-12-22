@@ -59,8 +59,9 @@ instance storageAppM :: Storage AppM where
 openRoomStore :: Room -> Aff RoomStore
 openRoomStore = RoomStore.open RoomDatabase.connect legacyRoomState <<< roomScope
 
--- | What this browser keeps of every room, as the home screen reads it.
-keptRooms :: Aff (Array KeptRoom)
+-- | What this browser keeps of every room, as the home screen reads it, or
+-- | why it can't be read.
+keptRooms :: Aff (Either String (Array KeptRoom))
 keptRooms = KeptRooms.keptRooms
   { shared: RoomDatabase.connect, own: RoomDatabase.open RoomDatabase.openTimeout }
   legacyRoomState

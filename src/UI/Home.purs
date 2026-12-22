@@ -10,7 +10,7 @@ import AppState (Config, HomeScreen)
 import Data.Foldable (foldMap)
 import Data.Maybe (Maybe(..), maybe)
 import Data.String (joinWith)
-import Domination.Data.Home (Entry, Summary, ago, summarize)
+import Domination.Data.Home (Entry, Listing(..), Summary, ago, summarize, summary)
 import Domination.Data.Room (Room(..), unRoomCode)
 import Domination.Data.Route (Route(..), routeHash)
 import Domination.UI.Css as Css
@@ -30,13 +30,16 @@ type Shown r =
 render :: forall w r. Shown r -> HTML w AppAction
 render { home, roomNotice, dominationConfig } = HH.div
   [ HP.class_ Css.homeScreen ]
-  $ [ HH.h1 [ HP.class_ Css.title ] [ HH.text "Domination" ] ]
-  <> foldMap (pure <<< renderIgnoredLink) roomNotice
-  <> [ renderNewGame
-     , renderJoin home
-     , renderGames home
-     , renderGlobalRoom $ summarize dominationConfig.nextPlayerIndex <$> home.here
-     ]
+  [ HH.h1 [ HP.class_ Css.title ] [ HH.text "Domination" ]
+  , HH.div
+    [ HP.class_ Css.homeContent ]
+    $ foldMap (pure <<< renderIgnoredLink) roomNotice
+    <> [ renderNewGame
+       , renderJoin home
+       , renderGames home
+       , renderGlobalRoom $ summarize dominationConfig.nextPlayerIndex <$> home.here
+       ]
+  ]
 
 renderIgnoredLink :: forall w i. String -> HTML w i
 renderIgnoredLink fragment = HH.p
@@ -88,16 +91,21 @@ renderGames :: forall w. HomeScreen -> HTML w AppAction
 renderGames home = HH.section_
   [ HH.h2_ [ HH.text "Your games" ]
   , case home.games of
-      Nothing -> hint "Looking for your games…"
-      Just [] -> hint "No games on this device yet."
-      Just games -> HH.ul_ $ renderGame home <$> games
+      Looking -> hint "Looking for your games…"
+      Listed [] -> hint "No games on this device yet."
+      Listed games -> HH.ul_ $ renderGame home <$> games
+      Unavailable reason -> HH.p
+        [ HP.class_ Css.homeNotice
+        , HP.attr (HH.AttrName "role") "alert"
+        ]
+        [ HH.text $ "Couldn't read the games saved on this device (" <> reason <> ")." ]
   ]
 
 renderGame :: forall w. HomeScreen -> Entry -> HTML w AppAction
-renderGame { readAt, copied } { code, seat, game, savedAt } = renderRoom
+renderGame { readAt, copied } kept@{ code, savedAt } = renderRoom
   { room
   , name: "Room " <> unRoomCode code
-  , summary: summarize <$> seat <*> game
+  , summary: summary kept
   , age: ago readAt <$> savedAt
   }
   [ HH.button
@@ -108,9 +116,9 @@ renderGame { readAt, copied } { code, seat, game, savedAt } = renderRoom
     room = GameRoom code
 
 renderGlobalRoom :: forall w i. Maybe Summary -> HTML w i
-renderGlobalRoom summary = HH.section_
+renderGlobalRoom shared = HH.section_
   [ HH.h2_ [ HH.text "Global room" ]
-  , HH.ul_ [ renderRoom { room: GlobalRoom, name: "Everyone's game", summary, age: Nothing } [] ]
+  , HH.ul_ [ renderRoom { room: GlobalRoom, name: "Everyone's game", summary: shared, age: Nothing } [] ]
   , hint "One game, shared by everyone who opens Domination without an invite link."
   ]
 
@@ -124,20 +132,20 @@ type RoomRow =
 -- | A room as a link into it, with what else can be done with the room
 -- | beside the link.
 renderRoom :: forall w i. RoomRow -> Array (HTML w i) -> HTML w i
-renderRoom { room, name, summary, age } besides = HH.li
-  [ HP.classes $ [ Css.homeGame ] <> if maybe false _.yourTurn summary then [ Css.yourTurn ] else [] ]
+renderRoom row besides = HH.li
+  [ HP.classes $ [ Css.homeGame ] <> if maybe false _.yourTurn row.summary then [ Css.yourTurn ] else [] ]
   $ [ HH.a
       [ HP.class_ Css.homeGameLink
-      , HP.href $ routeHash $ Into room
+      , HP.href $ routeHash $ Into row.room
       ]
-      [ HH.span [ HP.class_ Css.homeGameName ] [ HH.text name ]
-      , HH.span [ HP.class_ Css.homeGameStatus ] [ HH.text $ maybe "No game yet" _.status summary ]
+      [ HH.span [ HP.class_ Css.homeGameName ] [ HH.text row.name ]
+      , HH.span [ HP.class_ Css.homeGameStatus ] [ HH.text $ maybe "No game yet" _.status row.summary ]
       , HH.span [ HP.class_ Css.homeGameDetail ] [ HH.text detail ]
       ]
     ]
   <> besides
   where
-    detail = joinWith " · " $ foldMap (pure <<< _.seat) summary <> foldMap pure age
+    detail = joinWith " · " $ foldMap (pure <<< _.seat) row.summary <> foldMap pure row.age
 
 hint :: forall w i. String -> HTML w i
 hint text = HH.p [ HP.class_ Css.homeHint ] [ HH.text text ]

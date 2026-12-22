@@ -55,7 +55,7 @@ import Domination.Data.BugForm as BugForm
 import Domination.Data.Card (CardSpec)
 import Domination.Data.Chat (ChatEntry(..), chatLimits, emptyChat, record, recordPlay)
 import Domination.Data.Game (Game)
-import Domination.Data.Home (entries)
+import Domination.Data.Home (listed)
 import Domination.Data.LogicalClock (Verdict(..), judge, savedBeforeVersions, senderVersion, tick, versionSender)
 import Domination.Data.Notices (dismiss, notice, showing, summary)
 import Domination.Data.Problem (Problem(..), headline, consequence, loadProblem, message, saveProblem)
@@ -996,15 +996,15 @@ handleAction audioContext = case _ of
     -- A room keeps the seat this device takes in it, so that each of the
     -- games Home leads to is shown from its own seat: the seat chosen
     -- there, or else the seat of its saved game, or else the seat last
-    -- chosen anywhere. Sitting down in a game room is what lists it at Home.
+    -- chosen anywhere. A game room this device has sat down in is listed
+    -- at Home, whether or not its game has begun.
     takeSeat = do
       room <- H.gets _.room
       chosen <- hush <$> load (InRoom room Seat)
       (game :: Maybe SavedGame) <- hush <$> load (InRoom room CurrentGame)
       traverse_ (\seat -> H.modify_ $ _dominationConfig %~ setPlayerIndex seat) $ seatTaken { chosen, game }
       seat <- H.gets _.dominationConfig.nextPlayerIndex
-      when (isGameRoom room && chosen /= Just seat)
-        $ save (InRoom room Seat) seat >>= reportSaveFailure
+      when (chosen /= Just seat) $ save (InRoom room Seat) seat >>= reportSaveFailure
     follow = setLocationHash <<< routeHash
     atHome = H.gets $ eq Home <<< _.route
     -- A game started or loaded from Home is shown, in the room it is in.
@@ -1014,8 +1014,8 @@ handleAction audioContext = case _ of
     showHome = whenM (H.gets \st -> st.route == Home && not st.showMenu) do
       readSavedGame
       readAt <- wallClock
-      games <- liftAff $ entries <$> keptRooms
-      H.modify_ _ { home { games = Just games, readAt = readAt, copied = Nothing } }
+      games <- liftAff $ listed <$> keptRooms
+      H.modify_ _ { home { games = games, readAt = readAt, copied = Nothing } }
     readSavedGame = do
       room <- H.gets _.room
       here <- hush <$> load (InRoom room CurrentGame)

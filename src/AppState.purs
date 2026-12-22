@@ -30,7 +30,7 @@ import Domination.Data.AI.Learning.Episode (Report)
 import Domination.Data.AI.Strategy (Strategy(..))
 import Domination.Data.BugForm (prefilledUrl)
 import Domination.Data.Card (Card, CardSpec(..))
-import Domination.Data.Home (Entry)
+import Domination.Data.Home (Listing(..))
 import Domination.Data.Notices (Notices, noNotices)
 import Domination.Data.Undo (FailedSaves)
 import Domination.Data.Cards as Cards
@@ -97,14 +97,14 @@ emptyStoragePanel :: StoragePanel
 emptyStoragePanel = { snapshot: Nothing, confirming: Nothing, shown: Nothing, outcomes: [] }
 
 -- | What the home screen shows.
--- | `games`: the game rooms this browser keeps, once they have been read,
--- | and `readAt`: when that was.
+-- | `games`: the game rooms this browser keeps, and `readAt`: when they
+-- | were last read.
 -- | `here`: the saved game of the room this page is in.
 -- | `invite`: what the player typed to join a game, and `inviteRefused`:
 -- | whether it named no room when they asked to join.
 -- | `copied`: the room whose invite link was copied last.
 type HomeScreen =
-  { games :: Maybe (Array Entry)
+  { games :: Listing
   , readAt :: Milliseconds
   , here :: Maybe SavedGame
   , invite :: String
@@ -114,7 +114,7 @@ type HomeScreen =
 
 emptyHomeScreen :: HomeScreen
 emptyHomeScreen =
-  { games: Nothing
+  { games: Looking
   , readAt: Milliseconds 0.0
   , here: Nothing
   , invite: ""

@@ -71,6 +71,7 @@ import Test.Backoff (backoff_tests)
 import Test.BugForm (bug_form_tests)
 import Test.Problem (problem_tests)
 import Test.Chat (chat_tests)
+import Test.Home (home_tests)
 import Test.LearningBot (learning_bot_tests)
 import Test.LogicalClock (logical_clock_tests)
 import Test.Resync (resync_tests)
@@ -113,7 +114,8 @@ main = do
   ai_results <- run_effect_section "AI Bot Tests" ai_tests
   learning_results <- run_effect_section "Learning Bot" learning_bot_tests
   room_results <- run_effect_section "Rooms" room_tests
-  route_results <- run_effect_section "Routes and Home" route_tests
+  route_results <- run_effect_section "Routes" route_tests
+  home_results <- run_effect_section "Home" home_tests
   retheme_results <- run_effect_section "Re-theming" retheme_tests
   backoff_results <- run_effect_section "Reconnect Backoff" backoff_tests
   mailbox_results <- run_effect_section "Room Mailbox" mailbox_tests
@@ -129,7 +131,7 @@ main = do
     database_results <- run_aff_section "Game Database" room_store_tests
     liftEffect $ report
       [ results, simulation_results, play_results, property_results, reaction_results, ai_results
-      , learning_results, room_results, route_results
+      , learning_results, room_results, route_results, home_results
       , retheme_results, backoff_results, mailbox_results, clock_results, resync_results, chat_results
       , bug_form_results, problem_results, standings_results, storage_results, record_results, database_results
       ]

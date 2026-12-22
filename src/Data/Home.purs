@@ -4,21 +4,24 @@
 -- | stands.
 module Domination.Data.Home
   ( Entry
+  , Listing(..)
   , Summary
   , ago
   , entries
   , keptIn
   , keptKeys
+  , listed
   , seatText
   , standingText
   , summarize
+  , summary
   ) where
 
 import Prelude
 
 import Data.Argonaut.Decode.Class (class DecodeJson)
 import Data.Array (elem, filter, find, mapMaybe, nub, sortBy)
-import Data.Either (hush)
+import Data.Either (Either, either, hush)
 import Data.Foldable (foldMap, maximum)
 import Data.Int (floor)
 import Data.Maybe (Maybe(..), maybe)
@@ -42,16 +45,27 @@ type Entry =
   , savedAt :: Maybe Milliseconds
   }
 
-readKeys :: Array RoomKey
-readKeys = [ CurrentGame, Seat ]
+-- | The games Home lists: not read yet, read, or unreadable for the reason
+-- | the browser gave.
+data Listing = Looking | Listed (Array Entry) | Unavailable String
 
--- | The records Home reads of a room, given the room's scope in the game
--- | database.
+listed :: Either String (Array KeptRoom) -> Listing
+listed = either Unavailable (Listed <<< entries)
+
+gameRoomCode :: Room -> Maybe RoomCode
+gameRoomCode = case _ of
+  GlobalRoom -> Nothing
+  GameRoom code -> Just code
+
+-- | The records Home reads of the room with this scope in the game
+-- | database: a game room's game and seat. A page at Home is in the global
+-- | room, and holds that room's already.
 keptKeys :: String -> Array String
-keptKeys = foldMap (\room -> printKey <<< InRoom room <$> readKeys) <<< scopeRoom
+keptKeys = foldMap (\code -> printKey <<< InRoom (GameRoom code) <$> [ CurrentGame, Seat ])
+  <<< (scopeRoom >=> gameRoomCode)
 
--- | The same records as localStorage holds them, on a page with no game
--- | database: localStorage keeps no times.
+-- | The same records as localStorage holds them, in a browser whose rooms
+-- | never moved to the game database: localStorage keeps no times.
 keptIn :: Array RoomRecord -> Array KeptRoom
 keptIn held = keptOf <$> nub (_.room <$> held)
   where
@@ -59,9 +73,13 @@ keptIn held = keptOf <$> nub (_.room <$> held)
     isKeptOf scope { room, key } = room == scope && key `elem` keptKeys scope
     untimed { key, value } = { key, value, savedAt: Nothing }
 
--- | The game rooms among the rooms kept, the most recently saved first.
+-- | The game rooms among the rooms kept: those whose game waits for this
+-- | device's player first, then the most recently saved.
 entries :: Array KeptRoom -> Array Entry
-entries = sortBy (flip (comparing _.savedAt) <> comparing _.code) <<< mapMaybe entry
+entries = sortBy (comparing (not <<< awaitsPlayer) <> flip (comparing _.savedAt) <> comparing _.code)
+  <<< mapMaybe entry
+  where
+    awaitsPlayer = maybe false _.yourTurn <<< summary
 
 entry :: KeptRoom -> Maybe Entry
 entry { room: scope, records } = scopeRoom scope >>= gameRoomCode <#> \code ->
@@ -74,13 +92,8 @@ entry { room: scope, records } = scopeRoom scope >>= gameRoomCode <#> \code ->
     { code
     , game
     , seat: seatTaken { chosen: kept Seat, game }
-    , savedAt: Milliseconds <$> maximum (mapMaybe _.savedAt records)
+    , savedAt: maximum $ mapMaybe _.savedAt records
     }
-
-gameRoomCode :: Room -> Maybe RoomCode
-gameRoomCode = case _ of
-  GlobalRoom -> Nothing
-  GameRoom code -> Just code
 
 playerName :: Int -> String
 playerName seat = "Player " <> show (seat + 1)
@@ -116,6 +129,10 @@ summarize seat game =
   }
   where
     stands = standing seat game
+
+-- | What Home says of a kept room's game; nothing of a room without one.
+summary :: forall r. { seat :: Maybe Int, game :: Maybe SavedGame | r } -> Maybe Summary
+summary { seat, game } = summarize <$> seat <*> game
 
 -- | How long before `now` something happened, in its largest whole unit.
 ago :: Milliseconds -> Milliseconds -> String
