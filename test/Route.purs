@@ -7,7 +7,7 @@ import Data.Either (Either(..))
 import Data.Maybe (Maybe(..), maybe)
 import Data.String (Pattern(..), contains, toLower, toUpper)
 import Domination.Data.Room (Room(..), roomCode, unRoomCode)
-import Domination.Data.Route (Route(..), arrive, invitation, parseRoute, routeFromHash, routeHash, routeRoom)
+import Domination.Data.Route (Route(..), arrive, invitation, parseRoute, routeHash, routeRoom)
 import Effect (Effect)
 import Test.QuickCheck (Result(..), assertEquals, (<?>))
 import Test.QuickCheck.Gen (Gen, elements, oneOf)
@@ -41,10 +41,13 @@ gameRoom = maybe GlobalRoom GameRoom <<< roomCode
 
 fragment_tests :: Array EffectTest
 fragment_tests =
-  [ { name: "∀ route: routeFromHash (routeHash r) = r"
+  [ { name: "∀ route: its link leads to it, and nowhere is ignored"
     , test: quick_check 500 do
         route <- routeGen
-        pure $ assertEquals (routeFromHash $ routeHash route) route
+        pure $ all_success
+          [ assertEquals (parseRoute $ routeHash route) (Right route)
+          , assertEquals (arrive $ routeHash route) { route, ignored: Nothing }
+          ]
     }
   , { name: "∀ fragment: one that is a route is the one routeHash gives it, but for the letter case of a room code; any other leads Home, and is kept to say so"
     , test: quick_check 1000 do

@@ -516,7 +516,8 @@ handleAction audioContext = case _ of
     resumeLearning
     configureBots
     log "Initialize: done loading game..."
-    showHome
+    -- Read beside the rest of startup, which doesn't wait for it.
+    void $ H.fork showHome
 
     eServerUrl <- load (OnDevice ServerUrl)
     serverUrl <- case eServerUrl of

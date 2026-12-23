@@ -42,14 +42,24 @@ checks as **properties over random action sequences** rather than a few fixed sc
 2. **Invite round trip.** Opening the link copied from the Room panel puts the guest in
    the host's room, and the panel's "others here" count matches the model.
 3. **Normalization.** A link that differs only by letter case joins the same room.
-4. **Invalid links.** Any `#room=` value outside `[a-z0-9]{1,32}` lands in the global
-   room and shows the notice.
+4. **Invalid links.** Any `#room=` value outside `[a-z0-9]{1,32}` lands on the home
+   screen, which says the link leads nowhere.
 5. **No rollback on reload.** A reload inside a room sends no `GameMessage` (wire tap),
    and the reloaded browser restores its own saved game.
 6. **Leave.** After *Leave room*, the browser is in the global room and receives none of
    its old room's traffic.
 7. **Old builds (optional).** A browser running the previous release chats with new
    clients in the global room, and clients in a private room never show its traffic.
+
+## Progress
+
+- `e2e/home.js` (v0.50.0) checks parts of properties 2, 3 and 4 with fixed scripts, not
+  random ones: an invite link copied from one device's home screen and pasted into
+  another's puts the guest in the host's room (without checking the count of others), a
+  link in capitals leads into the same room, and an invalid link leads to the home
+  screen and says so. It uses `playwright-core` and the local servers of
+  `e2e/servers.js`, as the other scripts in `e2e/` do. Random action sequences against a
+  model are still to do.
 
 ## Tasks
 

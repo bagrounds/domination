@@ -23,6 +23,8 @@ invite-link rooms filtered in the client (MVP), then discovery of unstarted game
 
 - [x] Iteration 1 (MVP): invite-link rooms. Create a private game, share the link, and
       play isolated from the global room (`src/Data/Room.purs`).
+- [x] Home screen: start a game, join one by its invite link or room code, and return to
+      the games saved on the device (v0.50.0, `src/UI/Home.purs`).
 - [ ] [Discover and join unstarted games](TODO-matchmaking-discover-open-games.md)
 - [ ] [Catch-up on join](TODO-matchmaking-catch-up-on-join.md)
 - [ ] [Seat claiming](TODO-matchmaking-seat-claiming.md)

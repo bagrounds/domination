@@ -14,7 +14,6 @@ module Domination.Data.Route
   , arrive
   , invitation
   , parseRoute
-  , routeFromHash
   , routeHash
   , routeRoom
   ) where
@@ -62,9 +61,6 @@ parseRoute hash = note fragment $ home <|> globalRoom <|> gameRoom
     home = Home <$ guard (fragment == "")
     globalRoom = Into GlobalRoom <$ guard (fragment == globalFragment)
     gameRoom = Into <<< GameRoom <$> (stripPrefix (Pattern roomPrefix) fragment >>= roomCode)
-
-routeFromHash :: String -> Route
-routeFromHash = _.route <<< arrive
 
 -- | The fragment that leads to a route, `#` included: a link's `href`, a
 -- | value for `location.hash`, and the end of an invite link.
