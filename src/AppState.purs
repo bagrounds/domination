@@ -30,6 +30,7 @@ import Domination.Data.AI.Learning.Episode (Report)
 import Domination.Data.AI.Strategy (Strategy(..))
 import Domination.Data.BugForm (prefilledUrl)
 import Domination.Data.Card (Card, CardSpec(..))
+import Domination.Data.Home (Listing(..))
 import Domination.Data.Notices (Notices, noNotices)
 import Domination.Data.Undo (FailedSaves)
 import Domination.Data.Cards as Cards
@@ -38,6 +39,8 @@ import Domination.Data.Mailbox (Sync, initialSync)
 import Domination.Data.Resync (Marks, initialMarks)
 import Domination.Data.Retheme (Proposals)
 import Domination.Data.Room (Room(..))
+import Domination.Data.Route (Arrival, Route(..), routeRoom)
+import Domination.Data.SavedGame (SavedGame)
 import Domination.Data.Chat (Chat, emptyChat)
 import Domination.Data.StorageError (DatabaseFault)
 import Domination.Data.StorageInventory (Discovery, Locator, Removal)
@@ -93,6 +96,32 @@ type StoragePanel =
 emptyStoragePanel :: StoragePanel
 emptyStoragePanel = { snapshot: Nothing, confirming: Nothing, shown: Nothing, outcomes: [] }
 
+-- | What the home screen shows.
+-- | `games`: the game rooms this browser keeps, and `readAt`: when they
+-- | were last read.
+-- | `here`: the saved game of the room this page is in.
+-- | `invite`: what the player typed to join a game, and `inviteRefused`:
+-- | whether it named no room when they asked to join.
+-- | `copied`: the room whose invite link was copied last.
+type HomeScreen =
+  { games :: Listing
+  , readAt :: Milliseconds
+  , here :: Maybe SavedGame
+  , invite :: String
+  , inviteRefused :: Boolean
+  , copied :: Maybe Room
+  }
+
+emptyHomeScreen :: HomeScreen
+emptyHomeScreen =
+  { games: Looking
+  , readAt: Milliseconds 0.0
+  , here: Nothing
+  , invite: ""
+  , inviteRefused: false
+  , copied: Nothing
+  }
+
 type AppState =
   { connectionCount :: Int
   , id :: String
@@ -108,9 +137,11 @@ type AppState =
   , mailboxUrl :: String
   , mailbox :: MailboxSession
   , resync :: Marks
+  , route :: Route
   , room :: Room
   , roomNotice :: Maybe String
   , inviteBaseUrl :: String
+  , home :: HomeScreen
   , dominationConfig :: Config
   , showMenu :: Boolean
   , longGame :: Boolean
@@ -281,9 +312,11 @@ newApp =
   , mailboxUrl: defaultMailboxUrl
   , mailbox: newMailboxSession
   , resync: initialMarks (Milliseconds 0.0)
+  , route: Home
   , room: GlobalRoom
   , roomNotice: Nothing
   , inviteBaseUrl: ""
+  , home: emptyHomeScreen
   , dominationConfig: newConfig
   , showMenu: false
   , longGame: false
@@ -301,6 +334,13 @@ newApp =
   , problemLink: prefilledUrl ""
   , learning: knowing initialModel
   }
+
+-- | The page as a link brings it there: on the link's route, in the route's
+-- | room, with a link that led nowhere kept as the room notice. A page stays
+-- | in the room it was opened in, so only a link into that room can bring a
+-- | running page anywhere.
+arrived :: Arrival -> AppState -> AppState
+arrived { route, ignored } = _ { route = route, room = routeRoom route, roomNotice = ignored }
 
 newConfig :: Config
 newConfig =

@@ -25,7 +25,9 @@ or preview the latest push at [bagrounds.github.io/domination](https://bagrounds
 * Games, undo history and chat persist in the browser's IndexedDB; settings in local storage
 * Undo up to 10 actions
 * Play alone, or with as many friends as you can find
-* Private games: create a game in Settings → Game and share the invite link (`#room=<code>`)
+* Home screen: start a game, join one with an invite link or a room code, and return to any game saved on this device, each listed with how it stood when the device last saw it
+* Private games: **New game** on the home screen opens a room; share its invite link (`#room=<code>`)
+* The global room, one game shared by everyone without an invite link, is a tap away from the home screen (`#global`)
 * In game chat and game log
 * Bots (Settings → Bots): Big Money, Random, and a Learning Bot that learns on your device from every game it plays from start to finish, and says at the end of each game whether it did
 * Asynchronous play in game rooms: moves are kept in a free room mailbox (a Cloudflare Worker, `mailbox/`), so players who were offline catch up when they come back. Without a mailbox (the global room), games are versioned, so a device that comes back with an old game catches up instead of rewinding the others. Visible pages poll the mailbox and replace sockets that went silent, so a phone that slept catches up; a TLA+ model in `tla/` checks the sync algorithm (`tla/check`), and `e2e/` runs browser chaos tests against local servers ([design](docs/2026-11-03-async-play-design.md), [Cloudflare setup](docs/2026-11-03-async-play-cloudflare-setup.md))
@@ -33,7 +35,7 @@ or preview the latest push at [bagrounds.github.io/domination](https://bagrounds
 * Bug reports: Settings → Debug opens this repository's GitHub bug form with the diagnostics filled in (the newest lines that fit in a link), or copies the full report
 
 ## TODO
-* Matchmaking: discover and join open games (invite-link rooms are done)
+* Matchmaking: discover and join open games (invite-link rooms and a home screen for this device's games are done)
 * Explicit game save and load controls
 * Card specific icons
 * Reliable message passing
@@ -136,6 +138,14 @@ and what a reload, an undo and a reset do to it (run `npm run bundle` first):
 ```sh
 cd e2e && npm ci
 npm run learning-bot
+```
+
+Browser test of the home screen: a host starts a game from Home and invites a guest, each of a device's
+games keeps its own seat, and links, the Back button, a relay that doesn't answer and a game database
+that doesn't open all lead where they should (run `npm run bundle` first):
+```sh
+cd e2e && npm ci
+npm run home
 ```
 
 Watch a blank Learning Bot learn over a few hundred games against Big Money and Random (takes several minutes):

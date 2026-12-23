@@ -15,6 +15,15 @@ adopt games from every room and may rebroadcast them into the global room on sta
 - A dedicated `LobbyWireMessage` body becomes safe, because every client checks the
   header before decoding the body.
 
+## Update, 2026-12-22 (v0.50.0)
+
+The page's bare address now shows a home screen instead of the global room's game
+([home screen](../../ai-blog/2026-12-22-home-screen.md)). A page at Home is still in the
+global room: it holds that room's game, and lists it as *Everyone's game*, a link to
+`#global`. *New game* on Home already creates a room. What is left of this issue is to
+stop starting games in the global room (Settings → Game there), and to drop its row from
+Home.
+
 ## Acceptance Criteria
 
 - [ ] There is a way to tell that pre-MVP clients are rare, for example the version

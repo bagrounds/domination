@@ -42,7 +42,7 @@ const until = async (what, condition, timeoutMs = 10_000) => {
 
 // ── What runs in the page ──
 
-const roomKeyPattern = '^(room/[a-z0-9]{1,32}/)?(game_state(_[0-9])?|chat|mailbox_sync|game_version)$'
+const roomKeyPattern = '^(room/[a-z0-9]{1,32}/)?(game_state(_[0-9])?|chat|mailbox_sync|game_version|learning_checkpoint|seat)$'
 
 // The servers a page talks to, set before the app first loads.
 const pointAtServers = ({ relay, mailbox }) => {
@@ -124,7 +124,7 @@ const makeDevice = async (browser, servers, { before = [], relay = true } = {}) 
     page.on('load', () => { page.loads += 1 })
     pages.push(page)
     await page.goto('about:blank')
-    await page.goto(`${servers.site.url}/assets/index.html${room === null ? '' : `#room=${room}`}`)
+    await page.goto(`${servers.site.url}/assets/index.html${room === null ? '#global' : `#room=${room}`}`)
     await ready(page)
     return page
   }
@@ -167,6 +167,9 @@ const step = (stored, room = null) => {
 const savedStep = async (page, room = null) => step(await storage(page), room)
 
 const databaseKeys = stored => (stored.database?.entries ?? []).map(entry => entry.key).sort()
+
+// A page sits down in the room it opens: the room keeps the seat it takes.
+const withSeat = (keys, room = null) => [...keys, `${prefix(room)}seat`].sort()
 
 const generation = (stored, scope) =>
   stored.database?.generations.find(entry => entry.scope === scope)?.generation ?? 0
@@ -323,7 +326,7 @@ const scenarios = [
       check.equal('room keys in localStorage', stored.localRoomKeys, [])
       check.equal('database version', stored.database.version, 1)
       check.equal('database records', databaseKeys(stored),
-        ['game_state', 'game_state_0', 'game_state_1', 'game_state_2', 'game_state_3', 'game_version'])
+        ['game_state', 'game_state_0', 'game_state_1', 'game_state_2', 'game_state_3', 'game_version', 'seat'])
       check.equal('record rooms', [...new Set(stored.database.entries.map(entry => entry.room))], ['*'])
       check.ok('records are stamped', stored.database.entries.every(entry => entry.savedAt > 0))
       await reload(page)
@@ -355,7 +358,7 @@ const scenarios = [
       await reload(page)
       const after = await storage(page)
       check.equal('room keys left in localStorage', after.localRoomKeys, [])
-      check.equal('records moved', databaseKeys(after), before.localRoomKeys)
+      check.equal('records moved, beside the seat taken', databaseKeys(after), withSeat(before.localRoomKeys))
       check.equal('values moved unchanged',
         before.localRoomKeys.filter(key => record(after, key) !== before.local[key]), [])
       check.equal('player id kept', after.local['player-id'], before.local['player-id'])
@@ -396,7 +399,7 @@ const scenarios = [
       await reload(page)
       const after = await storage(page)
       check.equal('room keys left in localStorage', after.localRoomKeys, [])
-      check.equal('records moved', databaseKeys(after), before.localRoomKeys)
+      check.equal('records moved, beside the seat taken', databaseKeys(after), withSeat(before.localRoomKeys, 'upgrade1'))
       check.equal('record rooms', [...new Set(after.database.entries.map(entry => entry.room))], ['upgrade1'])
       check.equal('mailbox bookkeeping unchanged',
         record(after, 'room/upgrade1/mailbox_sync'), before.local['room/upgrade1/mailbox_sync'])
@@ -504,7 +507,7 @@ const scenarios = [
       await reloaded(first, loads.first)
       await sleep(2000)
       const stored = await storage(first)
-      check.equal('records after clearing', databaseKeys(stored), [])
+      check.equal('records after clearing, beside the seat the reloaded tabs take', databaseKeys(stored), withSeat([]))
       check.equal('room keys in localStorage', stored.localRoomKeys, [])
       check.equal('generation after clearing', generation(stored, '*'), 1)
       check.equal('problems in the first tab', await problem(first), null)
@@ -590,7 +593,7 @@ const scenarios = [
       await reloaded(page, loadsBefore)
       await sleep(500)
       const stored = await storage(page)
-      check.equal('records after deleting', databaseKeys(stored), [])
+      check.equal('records after deleting, beside the seat the reloaded page takes', databaseKeys(stored), withSeat([]))
       check.equal('problems', await problem(page), null)
       await startGame(page)
       check.equal('a new game saves in the new database', await savedStep(page), 0)

@@ -1,9 +1,10 @@
 // One connection per page. It outlives the sockets it opens: when a socket
 // closes unexpectedly, the connection opens a new one after a backoff delay,
 // and `send` always uses the live socket. Messages sent while no socket is
-// open are queued and flushed when the next socket opens. A socket can also
-// die without closing (half-open, after a phone sleeps or the network
-// switches); `reopen` replaces it at once (Domination.Data.Resync).
+// open, before the first one opens too, are queued and flushed when the next
+// socket opens. A socket can also die without closing (half-open, after a
+// phone sleeps or the network switches); `reopen` replaces it at once
+// (Domination.Data.Resync).
 //
 // On `pagehide` the connection stops: it closes the socket, reconnects no
 // more and reports the relay lost. A mobile browser may fire `pagehide` and
@@ -130,7 +131,6 @@ export const makeConnectionFFI = left =>
         logInfo('WebSocket connected')
         connection.attempt = 0
         flush(connection)
-        settle(right(connection))
         if (connection.lostOnce) {
           dispatch(remoteMessageTarget, new CustomEvent('reconnected'))
         }
@@ -157,7 +157,6 @@ export const makeConnectionFFI = left =>
 
       socket.onerror = () => {
         logError(`could not reach ${serverUrl}`)
-        settle(left(new Error(`could not reach ${serverUrl}`)))
       }
     }
 
@@ -194,7 +193,11 @@ export const makeConnectionFFI = left =>
     document.addEventListener('visibilitychange', restart)
     document.addEventListener('resume', restart)
 
+    // The connection is handed over before its first socket has opened: a
+    // relay can take a minute to answer, as a host that was asleep does, and
+    // the page must not wait for it.
     open()
+    settle(right(connection))
   }
 
 export const send = connection => message => () => {

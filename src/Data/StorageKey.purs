@@ -34,7 +34,7 @@ import Domination.Data.Room (Room(..), roomCode, scopedKey, unRoomCode)
 import Domination.Data.Undo (historySlot, historySlots)
 
 -- | State saved separately for each room.
-data RoomKey = CurrentGame | UndoStep Int | Chat | MailboxSync | GameVersion | LearnerCheckpoint
+data RoomKey = CurrentGame | UndoStep Int | Chat | MailboxSync | GameVersion | LearnerCheckpoint | Seat
 
 -- | State saved once per browser, whatever the room.
 data DeviceKey
@@ -99,6 +99,7 @@ roomKeyName = case _ of
   MailboxSync -> "mailbox_sync"
   GameVersion -> "game_version"
   LearnerCheckpoint -> "learning_checkpoint"
+  Seat -> "seat"
 
 deviceKeyName :: DeviceKey -> String
 deviceKeyName = case _ of
@@ -143,7 +144,7 @@ splitAtSlash text = do
   pure { before: String.take at text, after: String.drop (at + 1) text }
 
 parseRoomKey :: String -> Maybe RoomKey
-parseRoomKey name = find ((_ == name) <<< roomKeyName) [ CurrentGame, Chat, MailboxSync, GameVersion, LearnerCheckpoint ]
+parseRoomKey name = find ((_ == name) <<< roomKeyName) [ CurrentGame, Chat, MailboxSync, GameVersion, LearnerCheckpoint, Seat ]
   <|> (stripPrefix (Pattern undoPrefix) name >>= parseUndoSlot)
 
 parseUndoSlot :: String -> Maybe RoomKey
@@ -202,6 +203,10 @@ describeRoomKey = case _ of
     { label: "Learning Bot's game"
     , consequence: "The Learning Bot doesn't learn from the game in progress in this room."
     }
+  Seat ->
+    { label: "Your seat in the room"
+    , consequence: "The room takes the seat of its saved game, or else the seat last chosen in game setup."
+    }
 
 describeDeviceKey :: DeviceKey -> KeyDescription
 describeDeviceKey = case _ of
@@ -218,8 +223,8 @@ describeDeviceKey = case _ of
     , consequence: "The kingdom returns to its default cards."
     }
   PlayerIndex ->
-    { label: "Your seat"
-    , consequence: "Game setup returns to seat 1."
+    { label: "Your seat in new rooms"
+    , consequence: "A room you haven't sat in yet starts you in seat 1."
     }
   PlayerCount ->
     { label: "Player count"

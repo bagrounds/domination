@@ -28,7 +28,8 @@ import Domination.Data.AI.Learning.Episode (describe)
 import Domination.Data.AI.Strategy (Strategy(..), allStrategies, botName)
 import Domination.Data.Card (Card, CardSpec, _card, _requirements)
 import Domination.Data.Mailbox (isClean)
-import Domination.Data.Room (Room(..), isGameRoom, roomHash, unRoomCode)
+import Domination.Data.Room (Room(..), isGameRoom, unRoomCode)
+import Domination.Data.Route (Route(..), routeHash)
 import Domination.UI.Card as Card
 import Domination.UI.Css as Css
 import Domination.UI.DebugLog as DebugLog
@@ -252,12 +253,12 @@ renderRoomPanel { room, roomNotice, inviteBaseUrl, connectionCount } = HH.div
           , HH.input
             [ HP.class_ Css.inviteLink
             , HP.readOnly true
-            , HP.value $ inviteBaseUrl <> roomHash room
+            , HP.value $ inviteBaseUrl <> routeHash (Into room)
             ]
           ]
         , HH.div_
           [ HH.button
-            [ HE.onClick \_ -> CopyInviteLink ]
+            [ HE.onClick \_ -> CopyInviteLink room ]
             [ HH.text "Copy invite link" ]
           , HH.button
             [ HE.onClick \_ -> LeaveRoom ]
