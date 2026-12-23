@@ -24,6 +24,7 @@
     "esbuild": "^0.27.4",
     "fake-indexeddb": "^6.2.8",
     "hash-function": "^0.1.5",
+    "postcss": "^8.5.35",
     "purescript": "^0.15.15",
     "spago": "^0.21.0",
     "stylelint": "^13.10.0",
