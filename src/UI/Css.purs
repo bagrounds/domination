@@ -238,6 +238,37 @@ learningStatus = ClassName "learning-status"
 learningLastGame :: ClassName
 learningLastGame = ClassName "learning-last-game"
 
+atHome :: ClassName
+atHome = ClassName "at-home"
+homeButton :: ClassName
+homeButton = ClassName "home-button"
+home :: ClassName
+home = ClassName "home"
+homeScreen :: ClassName
+homeScreen = ClassName "home-screen"
+homeContent :: ClassName
+homeContent = ClassName "home-content"
+homeNotice :: ClassName
+homeNotice = ClassName "home-notice"
+homeNewGame :: ClassName
+homeNewGame = ClassName "home-new-game"
+homeHint :: ClassName
+homeHint = ClassName "home-hint"
+homeJoin :: ClassName
+homeJoin = ClassName "home-join"
+homeGame :: ClassName
+homeGame = ClassName "home-game"
+homeGameLink :: ClassName
+homeGameLink = ClassName "home-game-link"
+homeGameName :: ClassName
+homeGameName = ClassName "home-game-name"
+homeGameStatus :: ClassName
+homeGameStatus = ClassName "home-game-status"
+homeGameDetail :: ClassName
+homeGameDetail = ClassName "home-game-detail"
+yourTurn :: ClassName
+yourTurn = ClassName "your-turn"
+
 roomPanel :: ClassName
 roomPanel = ClassName "room-panel"
 

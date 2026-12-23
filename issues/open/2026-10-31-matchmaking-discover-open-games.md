@@ -27,8 +27,11 @@ start.
   unstarted. When that member leaves, the listing expires.
 - **Soft-state lobby.** Global-room clients keep `HashMap RoomCode { listing, lastSeen }`
   and drop entries older than `heartbeatTimeout`.
-- **UI.** An **Open games** list in Settings → Game (global room only), showing host,
-  members/seats and a **Join** button that sets `#room=<code>`. Hide full rooms.
+- **UI.** An **Open games** list on the home screen, showing host, members/seats and a
+  **Join** link to `#room=<code>`. Hide full rooms. The home screen (v0.50.0,
+  [home screen](../../ai-blog/2026-12-22-home-screen.md)) is shown from the global room,
+  where listings are announced, and already lists the rooms saved on the device
+  (`src/UI/Home.purs`); open games would be one more section there.
 
 ## Acceptance Criteria
 

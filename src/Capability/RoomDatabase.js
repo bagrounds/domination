@@ -251,6 +251,36 @@ export const listImpl = connection => left => right =>
     return () => listed
   })
 
+// Every room the database holds anything of, each with its records at the
+// keys `keysOf` names for it and when they were last written. Rooms are
+// found by walking the room index's keys, so no other record is read.
+export const roomsImpl = just => nothing => connection => keysOf => left => right =>
+  transact(connection, 'readonly', {}, left, right, transaction => {
+    const entries = transaction.objectStore(entriesStore)
+    const rooms = []
+    const keptRecord = ({ key, value, savedAt }) =>
+      ({ key, value, savedAt: Number.isFinite(savedAt) ? just(savedAt) : nothing })
+    const walk = entries.index(roomIndex).openKeyCursor(null, 'nextunique')
+    walk.onsuccess = () => {
+      const cursor = walk.result
+      if (!cursor) return
+      const room = cursor.key
+      if (isText(room)) {
+        const records = []
+        rooms.push({ room, records })
+        keysOf(room).forEach(key => {
+          const request = entries.get(key)
+          request.onsuccess = () => {
+            const record = request.result
+            if (isRecord(record) && record.room === room) records.push(keptRecord(record))
+          }
+        })
+      }
+      cursor.continue()
+    }
+    return () => rooms
+  })
+
 // Flushes run from a microtask: after the code that saved, before anything
 // else the browser has queued.
 export const defer = effect => () => {

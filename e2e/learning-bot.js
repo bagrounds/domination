@@ -173,7 +173,7 @@ const main = async () => {
     const page = await context.newPage()
     const problems = []
     page.on('pageerror', error => problems.push(String(error)))
-    await page.goto(`${servers.site.url}/assets/index.html`)
+    await page.goto(`${servers.site.url}/assets/index.html#global`)
     await page.waitForSelector('.settings-button')
 
     check('a new Learning Bot has learned no games', await gamesLearned(page) === 0)

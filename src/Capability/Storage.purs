@@ -14,11 +14,13 @@ import Data.Either (Either, note)
 import Data.Maybe (Maybe, maybe)
 import Data.String as String
 import Domination.AppM (AppM)
+import Domination.Capability.KeptRooms as KeptRooms
 import Domination.Capability.LocalStorage (legacyRoomState, loadStorage, saveStorage)
 import Domination.Capability.RoomDatabase as RoomDatabase
 import Domination.Capability.RoomStore (RoomStore)
 import Domination.Capability.RoomStore as RoomStore
 import Domination.Data.Room (Room)
+import Domination.Data.RoomRecord (KeptRoom)
 import Domination.Data.RoomScope (recordAt, roomScope, scopeOf)
 import Domination.Data.StorageError (DatabaseFault, LoadError(..), SaveError(..), printSaveError)
 import Domination.Data.StorageKey (StorageKey, printKey)
@@ -56,6 +58,13 @@ instance storageAppM :: Storage AppM where
 -- | connection, after moving in what localStorage still holds.
 openRoomStore :: Room -> Aff RoomStore
 openRoomStore = RoomStore.open RoomDatabase.connect legacyRoomState <<< roomScope
+
+-- | What this browser keeps of every room, as the home screen reads it, or
+-- | why it can't be read.
+keptRooms :: Aff (Either String (Array KeptRoom))
+keptRooms = KeptRooms.keptRooms
+  { shared: RoomDatabase.connect, own: RoomDatabase.open RoomDatabase.openTimeout }
+  legacyRoomState
 
 -- | A room key is saved where the store keeps its room, and in localStorage
 -- | when the store keeps none; a device key always in localStorage.

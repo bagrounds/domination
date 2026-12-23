@@ -10,13 +10,15 @@ import Data.Maybe (Maybe(..), isJust, isNothing, maybe)
 import Data.String (Pattern(..), contains)
 import Data.Traversable (for, traverse)
 import Data.Tuple (Tuple(..), fst, snd)
+import Domination.Capability.KeptRooms as KeptRooms
 import Domination.Capability.RoomDatabase (Connection, Durability(..), Outcome(..))
 import Domination.Capability.RoomDatabase as RoomDatabase
 import Domination.Capability.RoomStore (Legacy, RoomStore)
 import Domination.Capability.RoomStore as RoomStore
 import Domination.Capability.Storage (loadFrom, saveIn)
+import Domination.Data.Home (Listing(..), listed, summary)
 import Domination.Data.Room (Room(..))
-import Domination.Data.RoomRecord (Decision(..), RoomRecord, databaseName, eraseDecision, generationOf)
+import Domination.Data.RoomRecord (Decision(..), KeptRoom, RoomRecord, databaseName, eraseDecision, generationOf)
 import Domination.Data.RoomScope (LegacyEntry, legacyRecords, roomScope)
 import Domination.Data.StorageError (BrowserFailure, Fallback(..), LoadError(..), SaveError(..))
 import Domination.Data.StorageKey (RoomKey(..), StorageKey(..), printKey)
@@ -30,6 +32,7 @@ import Effect.Ref as Ref
 import Halogen.Subscription as Subscription
 import Test.QuickCheck (Result(..), assertEquals, (<?>))
 import Test.QuickCheck.Gen (Gen, arrayOf, chooseInt, randomSample')
+import Test.Home (savedGame)
 import Test.Room (all_success)
 import Test.RoomRecord (legacyEntriesGen)
 import Test.Storage (roomKeyGen, unsafeCode)
@@ -224,7 +227,7 @@ samples count = liftEffect <<< randomSample' count
 -- ── Tests ──
 
 room_store_tests :: Array AffTest
-room_store_tests = schema_tests <> saving_tests <> import_tests <> generation_tests <> reconnection_tests <> unavailable_tests <> inspection_tests
+room_store_tests = schema_tests <> saving_tests <> import_tests <> generation_tests <> reconnection_tests <> unavailable_tests <> inspection_tests <> kept_room_tests
 
 schema_tests :: Array AffTest
 schema_tests =
@@ -788,6 +791,139 @@ inspection_tests =
         pure $ all_success
           [ assertEquals loaded (Left $ Absent { key: "room/abc/chat" })
           , assertEquals listed (Right [])
+          ]
+    }
+  ]
+
+-- ── What Home reads ──
+
+-- | The ways to the database of a page whose own connection is `shared`,
+-- | which opens any other on `wire`.
+doorsOf :: Line -> Either BrowserFailure Connection -> KeptRooms.Doors
+doorsOf wire shared = { shared: pure shared, own: connectingOn wire }
+
+-- | What Home reads in a browser whose localStorage holds no room state,
+-- | from a page whose connection is `shared`.
+keptThrough :: Line -> Either BrowserFailure Connection -> Aff (Either String (Array KeptRoom))
+keptThrough wire shared = shelve [] >>= KeptRooms.keptRooms (doorsOf wire shared) <<< legacyOn
+
+kept_room_tests :: Array AffTest
+kept_room_tests =
+  [ { name: "Home reads every game room's game and seat, with when each was saved, and nothing else"
+    , test: do
+        mine <- visit roomA
+        theirs <- visit roomB
+        everyones <- visit GlobalRoom
+        _ <- save mine (game roomA) "turn 1"
+        _ <- save mine (InRoom roomA Seat) "seat 2"
+        _ <- save mine (InRoom roomA Chat) "hello"
+        _ <- save theirs (InRoom roomB Chat) "a room with no game and no seat"
+        _ <- save everyones (game GlobalRoom) "everyone's game"
+        entries <- stored
+        wire <- line
+        kept <- connecting >>= keptThrough wire
+        opened <- liftEffect $ Ref.read wire.opened
+        let
+          asStored key = { key, value: _, savedAt: _ }
+            <$> (_.value <$> Array.find ((_ == key) <<< _.key) entries)
+            <*> Just (Milliseconds <<< _.savedAt <$> Array.find ((_ == key) <<< _.key) entries)
+        pure $ all_success
+          [ assertEquals (map (sortWith _.room) kept) $ Right
+              [ { room: "*", records: [] }
+              , { room: "abc", records: Array.catMaybes [ asStored "room/abc/game_state", asStored "room/abc/seat" ] }
+              , { room: "xyz", records: [] }
+              ]
+          , assertEquals (map (map $ length <<< _.records) kept) (Right [ 0, 2, 0 ])
+          , assertEquals (length opened) 0
+          ]
+    }
+  , { name: "what pages saved in their rooms is what Home lists: each game room with its seat and how its game stands"
+    , test: do
+        mine <- visit roomA
+        theirs <- visit roomB
+        _ <- liftEffect $ saveIn (game roomA) (savedGame { players: 2, turn: 1, choosing: [], result: Nothing }) mine
+        _ <- liftEffect $ saveIn (InRoom roomA Seat) 1 mine
+        _ <- liftEffect $ saveIn (InRoom roomB Seat) 0 theirs
+        _ <- stored
+        wire <- line
+        found <- listed <$> (connecting >>= keptThrough wire)
+        pure $ case found of
+          Listed [ first, second ] -> assertEquals
+            ( (\kept -> { code: show kept.code, seat: kept.seat, status: _.status <$> summary kept, timed: isJust kept.savedAt })
+              <$> [ first, second ]
+            )
+            [ { code: "(RoomCode \"abc\")", seat: Just 1, status: Just "Your turn", timed: true }
+            , { code: "(RoomCode \"xyz\")", seat: Just 0, status: Nothing, timed: true }
+            ]
+          Listed others -> Failed $ "listed " <> show (length others) <> " rooms"
+          Unavailable reason -> Failed reason
+          Looking -> Failed "still looking"
+    }
+  , { name: "after the browser closed the page's connection, Home reads on one of its own, and closes it"
+    , test: do
+        store <- visit roomA
+        _ <- save store (InRoom roomA Seat) "seat 1"
+        _ <- stored
+        wire <- line
+        shared <- connecting
+        liftEffect $ traverse_ closeUnannounced shared
+        kept <- keptThrough wire shared
+        opened <- liftEffect $ Ref.read wire.opened
+        usable <- traverse (map isRight <<< RoomDatabase.list) opened
+        pure $ all_success
+          [ assertEquals (map (map _.room) kept) (Right [ "abc" ])
+          , assertEquals usable [ false ]
+          ]
+    }
+  , { name: "when no connection can be had, Home says why its rooms can't be read"
+    , test: do
+        _ <- visit roomA
+        wire <- line
+        shared <- connecting
+        liftEffect $ traverse_ closeUnannounced shared
+        liftEffect $ Ref.write false wire.reachable
+        kept <- keptThrough wire shared
+        pure $ assertEquals kept (Left "UnknownError: unreachable")
+    }
+  , { name: "in a browser whose rooms never moved to the database, a page without it reads them from localStorage"
+    , test: do
+        wire <- line
+        shelf <- shelve
+          [ entry (game roomA) "their game", entry (InRoom roomA Chat) "hi", entry (InRoom roomB Seat) "seat 1"
+          , entry (game GlobalRoom) "global game", { name: "username", value: json "me" }
+          ]
+        kept <- KeptRooms.keptRooms { shared: unreachable, own: connectingOn wire } $ legacyOn shelf
+        opened <- liftEffect $ Ref.read wire.opened
+        pure $ all_success
+          [ assertEquals (map (sortWith _.room) kept) $ Right
+              [ { room: "*", records: [] }
+              , { room: "abc", records: [ { key: "room/abc/game_state", value: json "their game", savedAt: Nothing } ] }
+              , { room: "xyz", records: [ { key: "room/xyz/seat", value: json "seat 1", savedAt: Nothing } ] }
+              ]
+          , assertEquals (length opened) 0
+          ]
+    }
+  , { name: "in a browser whose rooms did move, a page without the database says why its rooms can't be read"
+    , test: do
+        wire <- line
+        moved <- liftEffect $ Ref.new true
+        shelf <- shelve [ entry (game roomA) "written by a tab running an old version" ]
+        kept <- KeptRooms.keptRooms { shared: unreachable, own: connectingOn wire } $ legacyRemembering moved shelf
+        pure $ assertEquals kept (Left "TimeoutError: IndexedDB did not open")
+    }
+  , { name: "records of the wrong shape, or filed under another room than their key's, are passed over; one with no time has none"
+    , test: do
+        _ <- visit roomA
+        fromEffectFnAff $ putAnythingImpl databaseName { key: "room/abc/game_state", room: "xyz", value: json "filed under another room" }
+        fromEffectFnAff $ putAnythingImpl databaseName { key: "room/abc/seat", room: "abc", value: [ 1, 2 ] }
+        fromEffectFnAff $ putAnythingImpl databaseName { key: "room/q/seat", room: 7, value: json "a room that is no text" }
+        fromEffectFnAff $ putAnythingImpl databaseName { key: "room/k7/seat", room: "k7", value: json "seat 1" }
+        wire <- line
+        kept <- connecting >>= keptThrough wire
+        pure $ assertEquals (map (sortWith _.room) kept) $ Right
+          [ { room: "abc", records: [] }
+          , { room: "k7", records: [ { key: "room/k7/seat", value: json "seat 1", savedAt: Nothing } ] }
+          , { room: "xyz", records: [] }
           ]
     }
   ]

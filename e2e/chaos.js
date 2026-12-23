@@ -140,7 +140,7 @@ const run = async seed => {
     staticPort: port, relayPort: port + 1000, mailboxPort: port + 2000, journal,
   })
   const room = roomKind === 'mailbox' ? `chaos${seed}` : null
-  const url = `${servers.site.url}/assets/index.html${room === null ? '' : `#room=${room}`}`
+  const url = `${servers.site.url}/assets/index.html${room === null ? '#global' : `#room=${room}`}`
   const browser = await chromium.launch({
     executablePath: chrome,
     args: ['--no-sandbox', ...(heapMb === null ? [] : [`--js-flags=--max-old-space-size=${heapMb}`])],

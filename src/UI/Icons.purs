@@ -39,5 +39,8 @@ points = icon Css.points
 settings :: forall w i. HTML w i
 settings = icon Css.settings
 
+home :: forall w i. HTML w i
+home = icon Css.home
+
 check :: forall w i. HTML w i
 check = icon Css.check
