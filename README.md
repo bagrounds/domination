@@ -106,6 +106,15 @@ npm run build
 npm run test
 ```
 
+The run ends with its slowest sections and the total time. A failing test is followed by what it wrote
+to the console, which is otherwise left out (the Game Database section still prints its `Storage:` lines).
+To run some sections only, or to see everything:
+```sh
+TEST_SECTIONS="chat,bug form" npm run test   # sections whose names contain these, in any case
+TEST_VERBOSE=1 npm run test                  # every console line, as it is written
+```
+A run of some sections says so in its last line, and a term that matches no section fails the run.
+
 Browser chaos tests of room sync (needs Chrome, or set `CHROME`; run `npm run bundle` first so `dist/app.js` exists):
 ```sh
 cd e2e && npm ci

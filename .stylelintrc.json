@@ -1,3 +1,15 @@
 {
-  "extends": "stylelint-config-standard"
+  "extends": "stylelint-config-standard",
+  "rules": {
+    "unit-no-unknown": [true, { "ignoreUnits": ["dvh"] }],
+    "property-no-unknown": [true, {
+      "ignoreProperties": [
+        "anchor-name",
+        "anchor-scope",
+        "position-anchor",
+        "position-area",
+        "position-try-fallbacks"
+      ]
+    }]
+  }
 }

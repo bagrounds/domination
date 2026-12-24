@@ -17,6 +17,14 @@
 - Domain Driven Design
 - Self Documenting Code - never write comments that tell what the code is doing; always write well named functions and variables so that it's obvious
 
+## Fast Dev Loop
+- A cloud session starts with dependencies installed, the app compiled and `dist/app.js` bundled (`.github/workflows/copilot-setup-steps.yml`); if `node_modules` is missing, run `npm ci` first.
+- `npm run build` lints the stylesheet and compiles: about 1s when nothing changed, 5 to 25s after an edit, 30s from scratch.
+- While iterating, run only the sections you touched: `TEST_SECTIONS="chat,bug form" npm test` (comma-separated parts of section names, any case; 2 to 10s). Run the whole suite with `npm test` (about 35s) before you finish; CI runs it too.
+- Test output shows a failing test's console trace under it and leaves out the rest; `TEST_VERBOSE=1` shows everything. The run ends with its slowest sections.
+- Browser tests take 1 to 3 minutes each (`e2e/`, see the README). Run `npm run bundle` first, start them in the background, and keep working while they run. `home`, `settings-scroll`, `learning-bot` and `storage` each use their own fixed ports, so they can run side by side; `chaos` picks its ports from its seed, so run it on its own. Run the ones that cover what you changed, not all of them.
+- Session time goes mostly to thinking and writing, not to tools: prefer one command that builds and tests over several round trips, and don't write your own wrappers to filter build or test output.
+
 ## Scientific Engineering
 - Always test your work and iterate until your tests succeed and verify that the goal has been achieved.
 
