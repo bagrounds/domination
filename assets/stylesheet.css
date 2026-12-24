@@ -1466,16 +1466,16 @@ main.at-home > .mailbox-status {
   text-align: right;
 }
 
-.game-over th:nth-child(2),
-.game-over td:nth-child(2),
-.final-deck td:first-child {
-  text-align: left;
-}
-
 .game-over th {
   font-size: 0.8em;
   font-weight: normal;
   opacity: 0.7;
+}
+
+.game-over th:nth-child(2),
+.game-over td:nth-child(2),
+.final-deck td:first-child {
+  text-align: left;
 }
 
 .game-over td span {

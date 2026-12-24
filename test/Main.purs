@@ -10,7 +10,7 @@ import Data.Array as Array
 import Data.Array.NonEmpty as NEA
 import Data.ArrayBuffer.Class (class DecodeArrayBuffer, class DynamicByteLength, class EncodeArrayBuffer, decodeArrayBuffer, encodeArrayBuffer)
 import Data.Either (Either(..), either, isRight)
-import Data.Foldable (all, foldl, length, sum)
+import Data.Foldable (all, any, foldl, length, sum, traverse_)
 import Data.Lens.Getter (view)
 import Data.Lens.Iso (Iso')
 import Data.Lens.Prism (review)
@@ -18,6 +18,9 @@ import Data.Lens.Fold ((^?))
 import Data.Lens.Setter (over)
 import Data.List as List
 import Data.Maybe (Maybe(..), fromMaybe, isJust, maybe)
+import Data.Number.Format (fixed, toStringWith)
+import Data.String (Pattern(..), contains, joinWith, split, toLower, trim)
+import Data.String as String
 import Data.Stack.Machine as Machine
 import Data.Traversable (traverse)
 import Domination.Capability.Random (RandomM, runRandomM)
@@ -57,7 +60,7 @@ import Data.Tuple (Tuple(..), fst)
 import Domination.Data.Wire.Game (_toWire) as Dom
 import Domination.Data.Wire.Play (_toWire) as Play
 import Effect (Effect)
-import Effect.Aff (runAff_)
+import Effect.Aff (Aff, runAff_)
 import Effect.Class (liftEffect)
 import Effect.Console (log)
 import Effect.Exception (throw, throwException)
@@ -93,76 +96,129 @@ main :: Effect Unit
 main = do
   log "═══ Domination Test Suite ═══"
   log ""
-  results <- run_sections
-    [ { name: "Stack Machine", tests: stack_machine_tests }
-    , { name: "Wire Serialization", tests: wire_serialization_tests }
-    , { name: "Isomorphism", tests: isomorphism_tests }
-    , { name: "Game Initialization", tests: game_init_tests }
-    , { name: "Phase Transitions", tests: phase_transition_tests }
-    , { name: "Player Operations", tests: player_operation_tests }
-    , { name: "Supply Management", tests: supply_tests }
-    , { name: "Card Properties", tests: card_property_tests }
-    , { name: "Purchase Mechanics", tests: purchase_tests }
-    , { name: "Play Card (Pure)", tests: play_card_tests }
-    , { name: "Game Ending Conditions", tests: game_ending_tests }
-    , { name: "Auto-Advance Logic", tests: auto_advance_tests }
-    ]
-  play_results <- run_effect_section "Play Card (Effectful)" play_card_effect_tests
-  simulation_results <- run_effect_section "Game Simulation" game_simulation_tests
-  reaction_results <- run_effect_section "Reaction System" reaction_tests
-  property_results <- run_effect_section "Property-Based Tests" property_tests
-  ai_results <- run_effect_section "AI Bot Tests" ai_tests
-  learning_results <- run_effect_section "Learning Bot" learning_bot_tests
-  room_results <- run_effect_section "Rooms" room_tests
-  route_results <- run_effect_section "Routes" route_tests
-  home_results <- run_effect_section "Home" home_tests
-  retheme_results <- run_effect_section "Re-theming" retheme_tests
-  backoff_results <- run_effect_section "Reconnect Backoff" backoff_tests
-  mailbox_results <- run_effect_section "Room Mailbox" mailbox_tests
-  clock_results <- run_effect_section "Logical Clock" logical_clock_tests
-  resync_results <- run_effect_section "Resync" resync_tests
-  chat_results <- run_effect_section "Chat" chat_tests
-  bug_form_results <- run_effect_section "Bug Form" bug_form_tests
-  problem_results <- run_effect_section "Problems" problem_tests
-  standings_results <- run_effect_section "End of Game Standings" standings_tests
-  storage_results <- run_effect_section "Storage Panel" storage_panel_tests
-  record_results <- run_effect_section "Room Records" room_record_tests
-  runAff_ (either throwException pure) do
-    database_results <- run_aff_section "Game Database" room_store_tests
-    liftEffect $ report
-      [ results, simulation_results, play_results, property_results, reaction_results, ai_results
-      , learning_results, room_results, route_results, home_results
-      , retheme_results, backoff_results, mailbox_results, clock_results, resync_results, chat_results
-      , bug_form_results, problem_results, standings_results, storage_results, record_results, database_results
-      ]
+  wanted <- requested_sections
+  either throw run_and_report $ select wanted sections
 
--- | Prints the totals, and fails the run when any test failed.
-report :: Array { passed :: Int, failed :: Int } -> Effect Unit
-report sections = do
+sections :: Array Section
+sections =
+  ( pure_section <$>
+      [ { name: "Stack Machine", tests: stack_machine_tests }
+      , { name: "Wire Serialization", tests: wire_serialization_tests }
+      , { name: "Isomorphism", tests: isomorphism_tests }
+      , { name: "Game Initialization", tests: game_init_tests }
+      , { name: "Phase Transitions", tests: phase_transition_tests }
+      , { name: "Player Operations", tests: player_operation_tests }
+      , { name: "Supply Management", tests: supply_tests }
+      , { name: "Card Properties", tests: card_property_tests }
+      , { name: "Purchase Mechanics", tests: purchase_tests }
+      , { name: "Play Card (Pure)", tests: play_card_tests }
+      , { name: "Game Ending Conditions", tests: game_ending_tests }
+      , { name: "Auto-Advance Logic", tests: auto_advance_tests }
+      , { name: "Test Runner", tests: test_runner_tests }
+      ]
+  )
+  <> ( effect_section <$>
+      [ { name: "Play Card (Effectful)", tests: play_card_effect_tests }
+      , { name: "Game Simulation", tests: game_simulation_tests }
+      , { name: "Reaction System", tests: reaction_tests }
+      , { name: "Property-Based Tests", tests: property_tests }
+      , { name: "AI Bot Tests", tests: ai_tests }
+      , { name: "Learning Bot", tests: learning_bot_tests }
+      , { name: "Rooms", tests: room_tests }
+      , { name: "Routes", tests: route_tests }
+      , { name: "Home", tests: home_tests }
+      , { name: "Re-theming", tests: retheme_tests }
+      , { name: "Reconnect Backoff", tests: backoff_tests }
+      , { name: "Room Mailbox", tests: mailbox_tests }
+      , { name: "Logical Clock", tests: logical_clock_tests }
+      , { name: "Resync", tests: resync_tests }
+      , { name: "Chat", tests: chat_tests }
+      , { name: "Bug Form", tests: bug_form_tests }
+      , { name: "Problems", tests: problem_tests }
+      , { name: "End of Game Standings", tests: standings_tests }
+      , { name: "Storage Panel", tests: storage_panel_tests }
+      , { name: "Room Records", tests: room_record_tests }
+      ]
+  )
+  <> [ { name: "Game Database", run: run_aff_section "Game Database" room_store_tests } ]
+
+type Tally = { passed :: Int, failed :: Int }
+
+type Section = { name :: String, run :: Aff Tally }
+
+type Timed = { name :: String, tally :: Tally, seconds :: Number }
+
+foreign import environment_variable :: String -> Effect String
+
+foreign import milliseconds_since_start :: Effect Number
+
+-- | Keeps what a test writes to the console out of the way, to be shown only
+-- | when the test fails. `TEST_VERBOSE=1` lets it all through as it happens.
+foreign import capturing_console_log :: forall a. Effect a -> Effect { value :: a, captured :: Array String }
+
+-- | The comma-separated parts of section names in `TEST_SECTIONS`.
+requested_sections :: Effect (Array String)
+requested_sections = section_terms <$> environment_variable "TEST_SECTIONS"
+
+section_terms :: String -> Array String
+section_terms = Array.filter (not <<< String.null) <<< map (toLower <<< trim) <<< split (Pattern ",")
+
+-- | Every section when none is asked for; otherwise those whose name contains
+-- | one of the terms, and no run at all when a term matches nothing.
+select :: forall r. Array String -> Array { name :: String | r } -> Either String (Array { name :: String | r })
+select wanted available = case Array.filter (\term -> not $ any (flip named term) available) wanted of
+  [] -> Right $ Array.filter (\section -> Array.null wanted || any (named section) wanted) available
+  unmatched -> Left $ "TEST_SECTIONS matches no section: " <> joinWith ", " unmatched
+    <> ". Sections: " <> joinWith ", " (_.name <$> available)
+  where
+    named section term = contains (Pattern term) (toLower section.name)
+
+run_and_report :: Array Section -> Effect Unit
+run_and_report chosen = runAff_ (either throwException pure) do
+  timed <- traverse time_section chosen
+  liftEffect $ report (Array.length sections) timed
+
+time_section :: Section -> Aff Timed
+time_section { name, run } = do
+  started <- liftEffect milliseconds_since_start
+  tally <- run
+  finished <- liftEffect milliseconds_since_start
+  pure { name, tally, seconds: (finished - started) / 1000.0 }
+
+show_seconds :: Number -> String
+show_seconds seconds = toStringWith (fixed 1) seconds <> "s"
+
+-- | Prints where the time went and the totals, and fails the run when any test failed.
+report :: Int -> Array Timed -> Effect Unit
+report available timed = do
+  log "═══ Slowest sections ═══"
+  traverse_ (\{ name, seconds } -> log $ "  " <> show_seconds seconds <> "  " <> name)
+    $ Array.take 8 $ Array.sortWith (negate <<< _.seconds) timed
+  finished <- milliseconds_since_start
   log ""
-  log $ "═══ Results: " <> show total_passed <> "/" <> show (total_passed + total_failed) <> " passed ═══"
+  log $ "═══ Results: " <> show total_passed <> "/" <> show (total_passed + total_failed) <> " passed in "
+    <> show_seconds (finished / 1000.0) <> coverage <> " ═══"
   when (total_failed > 0) do
     log $ "FAILURES: " <> show total_failed
     throw $ show total_failed <> " test(s) failed"
   where
-    total_passed = sum $ _.passed <$> sections
-    total_failed = sum $ _.failed <$> sections
+    total_passed = sum $ _.tally.passed <$> timed
+    total_failed = sum $ _.tally.failed <$> timed
+    coverage
+      | Array.length timed == available = ""
+      | otherwise = " — PARTIAL RUN: " <> show (Array.length timed) <> " of " <> show available <> " sections (TEST_SECTIONS)"
 
 type TestCase = { name :: String, test :: Result }
 
-run_sections
-  :: Array { name :: String, tests :: Array TestCase }
-  -> Effect { passed :: Int, failed :: Int }
-run_sections sections = foldl merge (pure { passed: 0, failed: 0 }) (map run_section sections)
-  where
-    merge acc section = do
-      a <- acc
-      b <- section
-      pure { passed: a.passed + b.passed, failed: a.failed + b.failed }
+pure_section :: { name :: String, tests :: Array TestCase } -> Section
+pure_section section = { name: section.name, run: liftEffect $ run_section section }
+
+effect_section :: { name :: String, tests :: Array { name :: String, test :: Effect Result } } -> Section
+effect_section { name, tests } = { name, run: liftEffect $ run_effect_section name tests }
 
 run_section
   :: { name :: String, tests :: Array TestCase }
-  -> Effect { passed :: Int, failed :: Int }
+  -> Effect Tally
 run_section { name, tests } = do
   log $ "── " <> name <> " ──"
   results <- traverse run_test tests
@@ -175,7 +231,7 @@ run_section { name, tests } = do
 run_effect_section
   :: String
   -> Array { name :: String, test :: Effect Result }
-  -> Effect { passed :: Int, failed :: Int }
+  -> Effect Tally
 run_effect_section name tests = do
   log $ "── " <> name <> " ──"
   results <- traverse run_effect_test tests
@@ -199,8 +255,10 @@ run_effect_test
   :: { name :: String, test :: Effect Result }
   -> Effect { passed :: Boolean }
 run_effect_test { name, test } = do
-  result <- test
-  run_test { name, test: result }
+  { value, captured } <- capturing_console_log test
+  outcome <- run_test { name, test: value }
+  unless outcome.passed $ traverse_ log captured
+  pure outcome
 
 -- ══════════════════════════════════════════════════════════════════
 -- Helper: verify a boolean property with a message
@@ -215,6 +273,34 @@ assert_false msg = assert_true msg <<< not
 
 assert_eq :: forall a. Eq a => Show a => a -> a -> Result
 assert_eq = assertEquals
+
+-- ══════════════════════════════════════════════════════════════════
+-- 0. Test Runner Tests
+-- ══════════════════════════════════════════════════════════════════
+
+test_runner_tests :: Array TestCase
+test_runner_tests =
+  [ { name: "no TEST_SECTIONS runs every section"
+    , test: assert_eq (select (section_terms "") named_sections) (Right named_sections)
+    }
+  , { name: "TEST_SECTIONS picks the sections whose names contain a term, whatever the case"
+    , test: assert_eq
+        (map _.name <$> select (section_terms " chat, BOT ") named_sections)
+        (Right [ "AI Bot Tests", "Learning Bot", "Chat" ])
+    }
+  , { name: "a TEST_SECTIONS term that matches nothing runs nothing"
+    , test: assert_false "ran sections for a misspelt term"
+        $ isRight $ select (section_terms "chat,chta") named_sections
+    }
+  , { name: "∀ section: asking for it by name runs it"
+    , test: assert_true "a section was left out of its own run"
+        $ all (\section -> any (eq section) $ fromMaybe [] $ hush_selection $ select (section_terms section.name) named_sections)
+            named_sections
+    }
+  ]
+  where
+    named_sections = { name: _ } <$> [ "AI Bot Tests", "Learning Bot", "Rooms", "Chat", "Bug Form" ]
+    hush_selection = either (const Nothing) Just
 
 -- ══════════════════════════════════════════════════════════════════
 -- 1. Stack Machine Tests

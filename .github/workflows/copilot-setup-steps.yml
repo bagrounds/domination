@@ -1,0 +1,46 @@
+name: Copilot Setup Steps
+
+# Runs before a Copilot cloud session starts, so the session begins with
+# dependencies installed, the app and its tests compiled, and the bundle the
+# browser tests load already built.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - master
+    paths:
+      - .github/workflows/copilot-setup-steps.yml
+  pull_request:
+    paths:
+      - .github/workflows/copilot-setup-steps.yml
+
+jobs:
+  copilot-setup-steps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            e2e/package-lock.json
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Compile the app and its tests
+        run: npx spago build
+
+      - name: Bundle the app for the browser tests
+        run: npm run bundle
+
+      - name: Install browser test dependencies
+        working-directory: e2e
+        run: npm ci
