@@ -279,12 +279,18 @@ renderPlayerN cs = HH.div
   activeState = cs.active
 
 -- | Under the standings: whether the Learning Bot learned from the game.
-renderLearningReport :: forall w i. Model -> Report -> HTML w i
+renderLearningReport :: forall w. Model -> Report -> HTML w Action
 renderLearningReport model gameReport = HH.p
   [ HP.class_ $ HH.ClassName "learning-report"
   , HP.attr (HH.AttrName "role") "status"
   ]
-  [ HH.text $ describe gameReport <> " Games learned on this device: " <> show (gamesLearned model) <> "." ]
+  [ HH.text $ describe gameReport <> " Games learned on this device: " <> show (gamesLearned model) <> ". "
+  , HH.button
+    [ HP.class_ $ HH.ClassName "learning-report-link"
+    , HE.onClick \_ -> SeeLesson
+    ]
+    [ HH.text "See what changed" ]
+  ]
 
 renderBotOverlay :: forall w. ComponentState -> Array (HTML w Action)
 renderBotOverlay { botConfig: { botDelay }, pendingBotPlay } =
@@ -938,6 +944,7 @@ handleAction audioContext = case _ of
           , committed: recordExperience pending
           }
       _ -> pure unit
+  SeeLesson -> H.raise LessonRequested
   DoNothing -> pure unit
 
 -- | What follows a play, told before the new game state is announced:

@@ -34,6 +34,7 @@ import Domination.UI.Card as Card
 import Domination.UI.Css as Css
 import Domination.UI.DebugLog as DebugLog
 import Domination.UI.DomSlot (Area(..), DomSlot(..))
+import Domination.UI.Learning as Learning
 import Domination.UI.MailboxUrlInput as MailboxUrlInput
 import Domination.UI.Rename as Rename
 import Domination.UI.RenderText (renderText)
@@ -206,6 +207,7 @@ renderTabContent BotsTab cs { botStrategies, botDelay } = HH.div_
   , renderLearning cs.learning
   , renderBotDelay botDelay
   ]
+renderTabContent LearningTab cs _ = Learning.render cs.learning
 renderTabContent DebugTab cs _ = DebugLog.render cs.debugReport
 renderTabContent StorageTab cs _ = Storage.render
   { panel: cs.storagePanel
@@ -319,7 +321,7 @@ renderLearning { model, confirmingReset, lastGame } = HH.div
     reset =
       if confirmingReset
       then
-        [ HH.p_ [ HH.text $ "Forget everything it learned on this device from " <> gamesPlayed <> "?" ]
+        [ HH.p_ [ HH.text $ "Forget everything it learned on this device from " <> gamesPlayed <> "? Its lesson history goes too." ]
         , HH.button [ HE.onClick \_ -> ResetLearning ] [ HH.text "Forget it" ]
         , HH.button [ HE.onClick \_ -> CancelLearningReset ] [ HH.text "Cancel" ]
         ]
@@ -329,6 +331,7 @@ renderLearning { model, confirmingReset, lastGame } = HH.div
           , HP.disabled $ gamesLearned model == zero
           ]
           [ HH.text "Reset learning" ]
+        , HH.button [ HE.onClick \_ -> ShowLearning ] [ HH.text "See what it learned" ]
         ]
     gamesPlayed = case gamesLearned model of
       1 -> "1 game"

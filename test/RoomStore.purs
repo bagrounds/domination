@@ -231,12 +231,12 @@ room_store_tests = schema_tests <> saving_tests <> import_tests <> generation_te
 
 schema_tests :: Array AffTest
 schema_tests =
-  [ { name: "a new database is at version 1, with entries keyed by key and indexed by room, and generations"
+  [ { name: "a new database is at version 2, with entries keyed by key and indexed by room, generations, and learning"
     , test: do
         _ <- visit GlobalRoom
         schema <- fromEffectFnAff $ schemaImpl databaseName
         pure $ assertEquals schema
-          { version: 1, stores: [ "entries", "generations" ], entriesKeyPath: "key", entriesIndexes: [ "room" ] }
+          { version: 2, stores: [ "entries", "generations", "learning" ], entriesKeyPath: "key", entriesIndexes: [ "room" ] }
     }
   , { name: "a room never saved opens empty, in the database, at generation 0"
     , test: do

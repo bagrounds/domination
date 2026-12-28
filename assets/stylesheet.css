@@ -1383,6 +1383,171 @@ main.at-home > .mailbox-status {
   margin: 0.3em 0;
 }
 
+/* Settings: the Learning tab */
+.learning-tab section {
+  padding: 0.5em;
+  margin: 0.5em 0;
+  border: 1px solid #444;
+  border-radius: 4px;
+}
+
+.learning-tab h3 {
+  margin: 0 0 0.3em;
+}
+
+.learning-tab p {
+  margin: 0.3em 0;
+}
+
+.learning-tab table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9em;
+}
+
+.learning-tab th,
+.learning-tab td {
+  padding: 0.2em 0.4em;
+  text-align: right;
+  vertical-align: top;
+}
+
+.learning-working th {
+  font-weight: normal;
+  text-align: left;
+}
+
+.learning-feature {
+  text-align: left;
+}
+
+.learning-feature code {
+  display: block;
+  color: #999;
+  font-size: 0.85em;
+  word-break: break-all;
+}
+
+.learning-note,
+.learning-accepted {
+  color: #aaa;
+  font-size: 0.9em;
+}
+
+.learning-bar-cell {
+  width: 20%;
+  min-width: 2em;
+}
+
+.learning-bar {
+  height: 0.8em;
+  min-width: 1px;
+}
+
+.learning-bar-up,
+.learning-chart-gain {
+  background: #484;
+}
+
+.learning-bar-down,
+.learning-chart-loss {
+  background: #844;
+}
+
+.learning-smaller > summary {
+  cursor: pointer;
+  margin: 0.3em 0;
+}
+
+.learning-chart {
+  margin: 0.5em 0;
+}
+
+.learning-chart figcaption {
+  color: #aaa;
+  font-size: 0.85em;
+}
+
+.learning-chart-plot {
+  display: flex;
+  height: 4em;
+  border: 1px solid #444;
+}
+
+.learning-chart-signed {
+  background: linear-gradient(#444, #444) center / 100% 1px no-repeat;
+}
+
+.learning-chart-column {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.learning-chart-bar {
+  position: absolute;
+  left: 10%;
+  width: 80%;
+  min-height: 1px;
+}
+
+.learning-lessons {
+  max-height: 14em;
+  overflow-y: auto;
+  margin: 0.3em 0;
+  padding: 0;
+  list-style: none;
+}
+
+.learning-lesson-link {
+  width: 100%;
+  text-align: left;
+}
+
+.learning-lesson-shown,
+.learning-sort-active {
+  background: #333;
+  color: white;
+}
+
+.learning-at-limit {
+  color: #cc8;
+}
+
+.learning-model-controls button,
+.learning-setting button {
+  margin: 0 0.3em;
+}
+
+.learning-filter {
+  width: 8em;
+}
+
+.learning-constants dd {
+  margin: 0 0 0.4em 1em;
+  color: #aaa;
+}
+
+.learning-setting {
+  margin: 0.5em 0;
+}
+
+.learning-setting input {
+  width: 6em;
+}
+
+.learning-accepted {
+  display: block;
+}
+
+.learning-refusal {
+  color: #e88;
+}
+
+.learning-report-link {
+  margin-left: 0.3em;
+}
+
 .rename-actions {
   display: flex;
   gap: 0.5em;

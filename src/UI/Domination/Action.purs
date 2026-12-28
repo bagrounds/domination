@@ -17,4 +17,5 @@ data Action
   | UndoRequest ActiveState
   | ToggleSupply
   | ExecutePendingBotPlay
+  | SeeLesson
   | DoNothing

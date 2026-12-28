@@ -15,10 +15,14 @@ import Data.Maybe (Maybe, maybe)
 import Data.String as String
 import Domination.AppM (AppM)
 import Domination.Capability.KeptRooms as KeptRooms
-import Domination.Capability.LocalStorage (legacyRoomState, loadStorage, saveStorage)
+import Domination.Capability.LearningStore (LearningStore)
+import Domination.Capability.LearningStore as LearningStore
+import Domination.Capability.LocalStorage (legacyLearningModel, legacyRoomState, loadStorage, saveStorage)
 import Domination.Capability.RoomDatabase as RoomDatabase
 import Domination.Capability.RoomStore (RoomStore)
 import Domination.Capability.RoomStore as RoomStore
+import Domination.Data.AI.Learning.Archive (usableModel)
+import Domination.Data.LearningRecord (Changes, Stored)
 import Domination.Data.Room (Room)
 import Domination.Data.RoomRecord (KeptRoom)
 import Domination.Data.RoomScope (recordAt, roomScope, scopeOf)
@@ -26,6 +30,7 @@ import Domination.Data.StorageError (DatabaseFault, LoadError(..), SaveError(..)
 import Domination.Data.StorageKey (StorageKey, printKey)
 import Effect (Effect)
 import Effect.Aff (Aff)
+import Effect.Aff.Class (liftAff)
 import Effect.Class (liftEffect)
 import Util (mapLeft, readJson)
 import Halogen.Query.HalogenM (HalogenM)
@@ -53,6 +58,31 @@ instance storageAppM :: Storage AppM where
   load key = asks _.roomStore >>= liftEffect <<< loadFrom key
   lateFailures = asks $ RoomStore.lateFailures <<< _.roomStore
   databaseFault = asks $ RoomStore.databaseFault <<< _.roomStore
+
+-- | What the Learning Bot keeps on this device: its model, the Learning
+-- | tab's settings and its lesson history
+-- | (Domination.Capability.LearningStore). `learningFound` is what the
+-- | store held when the page opened; `learningFault` tells why no lesson
+-- | history is kept, when none is.
+class Monad m <= LearningStorage m where
+  learningFound :: m (Array Stored)
+  learningFault :: m (Maybe String)
+  writeLearning :: Changes -> m (Either SaveError Unit)
+
+instance learningStorageHalogenM :: LearningStorage m => LearningStorage (HalogenM st act slots msg m) where
+  learningFound = lift learningFound
+  learningFault = lift learningFault
+  writeLearning = lift <<< writeLearning
+
+instance learningStorageAppM :: LearningStorage AppM where
+  learningFound = asks $ LearningStore.found <<< _.learningStore
+  learningFault = asks $ LearningStore.fault <<< _.learningStore
+  writeLearning changes = asks _.learningStore >>= liftAff <<< flip LearningStore.write changes
+
+-- | This page's store for what the Learning Bot keeps, after moving in the
+-- | model localStorage still holds.
+openLearningStore :: Aff LearningStore
+openLearningStore = LearningStore.open RoomDatabase.connect $ legacyLearningModel usableModel
 
 -- | This page's store for a room: the game database on the page's one
 -- | connection, after moving in what localStorage still holds.

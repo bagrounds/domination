@@ -13,7 +13,7 @@ module Main where
 import Prelude
 
 import AppAction (AppAction(..))
-import AppState (AppState, CardSpecSelection, MailboxSession, SettingsTab(..), _botDelay, _mailbox, _mailboxUrl, defaultMailboxUrl, _chatNumber, _connectedClients, _connectionCount, _debugReport, _dominationConfig, _id, _inviteBaseUrl, _kingdom, _longGame, _maybeAudioContext, _maybeBroadcaster, _message, _relayReachable, _messages, _renameProposals, _serverUrl, _settingsTab, _showMenu, _username, _usernames, addBot, arrived, clampBotDelay, defaultKingdom, defaultServerUrl, knowing, newApp, normalizeRoster, removeBot, setPlayerCount, setPlayerIndex, upgradeSelection)
+import AppState (AppState, CardSpecSelection, MailboxSession, SettingsTab(..), _settingsTab, _botDelay, _mailbox, _mailboxUrl, defaultMailboxUrl, _chatNumber, _connectedClients, _connectionCount, _debugReport, _dominationConfig, _id, _inviteBaseUrl, _kingdom, _longGame, _maybeAudioContext, _maybeBroadcaster, _message, _relayReachable, _messages, _renameProposals, _serverUrl, _showMenu, _username, _usernames, addBot, arrived, clampBotDelay, defaultKingdom, defaultServerUrl, knowing, newApp, normalizeRoster, removeBot, setPlayerCount, setPlayerIndex, upgradeSelection)
 import DebugLog as DebugLog
 import Audio.WebAudio.Types (AudioContext)
 import Control.Monad.State (class MonadState)
@@ -47,7 +47,8 @@ import Domination.Capability.Log (class Log, error, log)
 import Domination.Capability.Mailbox (class Mailbox, isDocumentVisible, requestMailbox, wallClock)
 import Domination.Capability.Random (class Random, randomElement, randomIntBetween, shuffle)
 import Domination.Capability.RoomStore (RoomStore)
-import Domination.Capability.Storage (class Storage, databaseFault, keptRooms, lateFailures, load, openRoomStore, save)
+import Domination.Capability.LearningStore (LearningStore)
+import Domination.Capability.Storage (class LearningStorage, class Storage, databaseFault, keptRooms, lateFailures, learningFault, learningFound, load, openLearningStore, openRoomStore, save, writeLearning)
 import Domination.Capability.Timer (class Timer, createTimer)
 import Domination.Capability.WireCodec (class WireCodec, readWire, writeWire)
 import Domination.Data.Backoff as Backoff
@@ -74,7 +75,11 @@ import Domination.Env (env)
 import Domination.UI.Chat as Chat
 import Domination.UI.Css as Css
 import Domination.UI.DomSlot (Area(..), DomSlot(..))
-import Domination.Data.AI.Learning (gamesLearned, initialModel, learn)
+import Domination.Data.AI.Learning (gamesLearned, initialModel, study)
+import Domination.Data.AI.Learning.Archive (lessonKey, lessonRecord, modelRecord, restore, settingsRecord)
+import Domination.Data.AI.Learning.Journal (entries, entry, lessonNumbered, nextSerial, record, serialOf, shorten) as Journal
+import Domination.Data.AI.Learning.Preferences (lessonsKept, settings, smallestStored)
+import Domination.Data.LearningRecord (noChanges)
 import Domination.Data.AI.Learning.Episode (Report(..), describe)
 import Domination.Data.AI.Learning.Checkpoint (Checkpoint(..))
 import Domination.UI.Domination (GameQuery(..))
@@ -145,16 +150,19 @@ main = launchAff_ $ do
   -- The room is read here, before the game starts, so no later load waits.
   arrival <- liftEffect $ arrive <$> runDomM locationHash
   roomStore <- openRoomStore $ routeRoom arrival.route
+  learningStore <- openLearningStore
   HA.awaitLoad
   body <- HA.awaitBody
-  void $ runUI (root roomStore arrival audioContext) unit body
+  void $ runUI (root roomStore learningStore arrival audioContext) unit body
 
-root :: forall s query o. RoomStore -> Arrival -> AudioContext -> Component query o s Aff
-root roomStore arrival audioContext = H.hoist (runAppM $ env roomStore) (component arrival audioContext)
+root :: forall s query o. RoomStore -> LearningStore -> Arrival -> AudioContext -> Component query o s Aff
+root roomStore learningStore arrival audioContext =
+  H.hoist (runAppM $ env roomStore learningStore) (component arrival audioContext)
 
 component
   :: forall m s query o
   . Storage m
+  => LearningStorage m
   => Dom m
   => Log m
   => Random m
@@ -354,6 +362,7 @@ handleAction
   :: forall output m t1 r o1 q1
   . Audio m
   => Storage m
+  => LearningStorage m
   => Log m
   => GenUuid m
   => Random m
@@ -497,14 +506,14 @@ handleAction audioContext = case _ of
     let (sync :: Sync) = either (const initialSync) identity eSync
     H.modify_ $ (_mailboxUrl .~ mailboxUrl) >>> (_mailbox %~ _ { sync = sync })
 
-    eLearningModel <- load (OnDevice LearningModel)
-    learningModel <- case eLearningModel of
-      Left e -> do
-        log $ "Initialize: no usable learning model, so the Learning Bot starts untrained. "
-          <> printLoadError e
-        pure initialModel
-      Right model -> pure model
-    useLearningModel learningModel
+    kept <- restore <$> learningFound
+    notKept <- learningFault
+    when (isNothing kept.model)
+      $ log "Initialize: no usable learning model, so the Learning Bot starts from its practice games."
+    H.modify_ _ { learning { preferences = kept.preferences, journal = kept.journal, notKept = notKept } }
+    unless (Array.null kept.outdated)
+      $ writeLearning noChanges { deletes = kept.outdated } >>= reportSaveFailure
+    useLearningModel $ fromMaybe initialModel kept.model
 
     log "Initialize: load game..."
     restored <- restoreGame CurrentGame
@@ -638,9 +647,39 @@ handleAction audioContext = case _ of
   CancelLearningReset -> H.modify_ _ { learning { confirmingReset = false } }
 
   ResetLearning -> do
-    H.modify_ _ { learning = knowing initialModel }
+    forgotten <- H.gets $ Journal.entries <<< _.learning.journal
+    H.modify_ \st -> st
+      { learning = (knowing initialModel)
+          { preferences = st.learning.preferences, notKept = st.learning.notKept }
+      }
     queryGame $ ForgetLearning initialModel
-    saveLearningModel
+    writeLearning { puts: [ modelRecord initialModel ], deletes: lessonKey <<< Journal.serialOf <$> forgotten }
+      >>= reportSaveFailure
+
+  ShowLearning -> showLearning
+
+  OpenLesson serial -> H.modify_ _ { learning { opened = serial } }
+
+  SortModel sort -> H.modify_ _ { learning { sort = sort } }
+
+  FilterModel text -> H.modify_ _ { learning { filter = text } }
+
+  TypeLearningSetting name text -> do
+    learning <- H.gets _.learning
+    for_ (Array.find ((_ == name) <<< _.name) settings) \setting ->
+      case setting.typed text learning.preferences of
+        Left reason -> H.modify_ _ { learning { refused = Map.insert name { text, reason } learning.refused } }
+        Right preferences -> do
+          let shortened = Journal.shorten (lessonsKept preferences) learning.journal
+          H.modify_ _
+            { learning
+              { preferences = preferences
+              , journal = shortened.journal
+              , refused = Map.delete name learning.refused
+              }
+            }
+          writeLearning { puts: [ settingsRecord preferences ], deletes: lessonKey <$> shortened.dropped }
+            >>= reportSaveFailure
 
   SwitchSettingsTab tab -> do
     H.modify_ $ (_settingsTab .~ tab) >>> _ { learning { confirmingReset = false } }
@@ -817,10 +856,23 @@ handleAction audioContext = case _ of
     Undo { i } -> undo i
     GameEvent.ProblemOccurred problem -> reportProblem problem
     GameLearned lesson -> do
-      model <- learn lesson <$> H.gets _.learning.model
-      useLearningModel model
-      saveLearningModel
+      { model: before, preferences, journal } <- H.gets _.learning
+      Aff.Milliseconds learnedAt <- wallClock
+      let
+        studied = study lesson before
+        kept = Journal.entry (smallestStored preferences) { serial: Journal.nextSerial journal, learnedAt } before studied
+        recorded = Journal.record (lessonsKept preferences) kept journal
+        stillKept = isJust $ Journal.lessonNumbered (Journal.serialOf kept) recorded.journal
+      H.modify_ _ { learning { journal = recorded.journal, opened = Nothing } }
+      useLearningModel studied.model
+      -- The game goes on whether or not the lesson could be saved.
+      writeLearning
+        { puts: [ modelRecord studied.model ] <> (if stillKept then [ lessonRecord kept ] else [])
+        , deletes: lessonKey <$> recorded.dropped
+        }
+        >>= reportSaveFailure
       tellOfLastGame Counted
+    GameEvent.LessonRequested -> showLearning
     GameNotLearned gap -> tellOfLastGame $ NotCounted gap
     -- The game goes on whether or not the checkpoint could be saved.
     SaveCheckpoint saved -> do
@@ -1037,9 +1089,8 @@ handleAction audioContext = case _ of
           pure Idle
         Right saved -> pure saved
       queryGame $ ResumeLearning saved
-    -- The game goes on whether or not the model could be saved.
-    saveLearningModel =
-      H.gets _.learning.model >>= save (OnDevice LearningModel) >>= reportSaveFailure
+    showLearning = H.modify_
+      $ (_showMenu .~ true) >>> (_settingsTab .~ LearningTab) >>> _ { learning { opened = Nothing } }
     -- Said in the game log too, where it stays once the next game begins.
     tellOfLastGame report = do
       H.modify_ _ { learning { lastGame = Just report } }
