@@ -1,7 +1,10 @@
 // The Learning Bot in a real browser: it plays whole games, learns once from
 // each game the page followed from start to finish, says so when the game
 // ends, keeps what it learned across a reload, takes a game in progress up
-// again after a reload, and forgets what it learned when asked.
+// again after a reload, and forgets what it learned when asked. The Learning
+// tab shows what each game changed and keeps as many lessons as it is told
+// to, and a model an older version left in localStorage moves into the game
+// database.
 //
 // One device plays against one Learning Bot. The game ends with the last
 // Estate: the device buys one every few turns, and on every turn of a game
@@ -45,7 +48,65 @@ const gamesLearned = async page => {
   return Number(status.replace(/\D+/g, ''))
 }
 
-const savedModel = page => page.evaluate(() => JSON.parse(localStorage.getItem('learning_model')))
+// What the game database's learning store holds, by key: null when there is
+// no record.
+const learningRecords = page => page.evaluate(() => new Promise((resolve, reject) => {
+  const opening = indexedDB.open('domination')
+  opening.onerror = () => reject(opening.error)
+  opening.onsuccess = () => {
+    const database = opening.result
+    const reading = database.transaction('learning').objectStore('learning').getAll()
+    reading.onerror = () => reject(reading.error)
+    reading.onsuccess = () => {
+      database.close()
+      resolve(Object.fromEntries(reading.result.map(({ key, value }) => [key, JSON.parse(value)])))
+    }
+  }
+}))
+
+const savedModel = async page => (await learningRecords(page)).model ?? null
+
+const keptLessons = async page =>
+  Object.keys(await learningRecords(page)).filter(key => key.startsWith('lesson/')).length
+
+// The weights that differ between two saved models by at least `least`.
+const weightChanges = (before, after, least) =>
+  [...new Set([...Object.keys(before.weights), ...Object.keys(after.weights)])]
+    .map(name => ({ name, before: before.weights[name] ?? 0, after: after.weights[name] ?? 0 }))
+    .filter(change => change.before !== change.after && Math.abs(change.after - change.before) >= least)
+    .sort((a, b) => a.name.localeCompare(b.name))
+
+// The changes the Learning tab lists for the lesson it shows, the smaller
+// ones included.
+const listedChanges = async page => {
+  await openSettings(page, 'Learning')
+  const changes = await page.$$eval('.learning-lesson .learning-change', rows => rows.map(row =>
+    ({ name: row.dataset.feature, before: Number(row.dataset.before), after: Number(row.dataset.after) })))
+  await closeSettings(page)
+  return changes.sort((a, b) => a.name.localeCompare(b.name))
+}
+
+const lessonText = async page => {
+  await openSettings(page, 'Learning')
+  const text = await page.textContent('.learning-lesson')
+  await closeSettings(page)
+  return text
+}
+
+const lessonLinks = async page => {
+  await openSettings(page, 'Learning')
+  const count = await page.locator('.learning-lesson-link').count()
+  await closeSettings(page)
+  return count
+}
+
+const typeSetting = async (page, name, text) => {
+  await openSettings(page, 'Learning')
+  const field = page.locator(`[data-setting="${name}"]`)
+  await field.fill(text)
+  await field.blur()
+  await page.waitForTimeout(200)
+}
 
 // What the game-over screen says about the bot's learning; '' when nothing.
 const gameOverReport = async page =>
@@ -194,9 +255,34 @@ const main = async () => {
     const lastGame = await page.textContent('.learning-last-game')
     await closeSettings(page)
     check('Settings tells how the last game went', /Last game: The Learning Bot learned from this game\./.test(lastGame), lastGame)
+    const firstLesson = await lessonText(page)
+    check('the Learning tab says the first game moved no weight', /first game on this device.*no weight moved/.test(firstLesson), firstLesson.slice(0, 300))
+    await page.click('.learning-report-link')
+    check('the game-over line leads to the Learning tab', await page.isVisible('.learning-tab .learning-lesson'))
+    await closeSettings(page)
+    const afterFirst = await savedModel(page)
+    check('the model is in the game database, not in localStorage',
+      afterFirst?.gamesLearned === 1 && await page.evaluate(() => localStorage.getItem('learning_model')) === null)
 
-    for (const _ of [2, 3, 4, 5]) await playGame(page)
+    await playGame(page)
+    const afterSecond = await savedModel(page)
+    const secondChanges = await listedChanges(page)
+    check('the lesson lists the differences between the saved model before and after',
+      JSON.stringify(secondChanges) === JSON.stringify(weightChanges(afterFirst, afterSecond, 0.001)),
+      `${secondChanges.length} listed, ${weightChanges(afterFirst, afterSecond, 0.001).length} differ`)
+
+    await typeSetting(page, 'lessonsKept', '3')
+    check('a setting typed is stored', (await learningRecords(page)).settings?.lessonsKept === 3)
+    await typeSetting(page, 'decimalPlaces', '11')
+    check('a value outside what a setting accepts is refused with the reason',
+      /10 or less/.test(await page.textContent('.learning-refusal')) && (await learningRecords(page)).settings?.decimalPlaces === 3)
+    await typeSetting(page, 'decimalPlaces', '3')
+    await closeSettings(page)
+
+    for (const _ of [3, 4, 5]) await playGame(page)
     const trained = await savedModel(page)
+    check('the journal keeps as many lessons as it was told to', await lessonLinks(page) === 3 && await keptLessons(page) === 3,
+      `${await lessonLinks(page)} shown, ${await keptLessons(page)} stored`)
     check('every further game is learned once', await gamesLearned(page) === 5)
     check('the game-over screen keeps count', /Games learned on this device: 5\./.test(await gameOverReport(page)))
     check('no weight names a card',
@@ -206,6 +292,9 @@ const main = async () => {
     await page.reload()
     await page.waitForSelector('.settings-button')
     check('what was learned survives a reload', await gamesLearned(page) === 5)
+    check('the kept lessons and the setting survive a reload', await lessonLinks(page) === 3
+      && await page.inputValue('[data-setting="lessonsKept"]').catch(() => null) === null
+      && (await learningRecords(page)).settings?.lessonsKept === 3)
     check('a finished game shown again after a reload is not learned twice',
       (await savedModel(page)).gamesLearned === 5 && await gameOverReport(page) === '')
 
@@ -284,9 +373,19 @@ const main = async () => {
     await page.reload()
     await page.waitForSelector('.settings-button')
     check('a saved bot is the one that plays after a reload', await gamesLearned(page) === 1)
+    check('a model seeded in localStorage moved into the game database',
+      (await savedModel(page))?.gamesLearned === 1 && await page.evaluate(() => localStorage.getItem('learning_model')) === null)
+    await typeSetting(page, 'smallestStored', '0')
+    await closeSettings(page)
     await chooseKingdom(page, actionKingdom)
-    for (const _ of [2, 3, 4]) await playGame(page)
+    for (const _ of [2, 3]) await playGame(page)
+    const beforeLast = await savedModel(page)
+    await playGame(page)
     const versed = await savedModel(page)
+    const lastChanges = await listedChanges(page)
+    check('a lesson that stores every change lists every weight that moved',
+      lastChanges.length > 0 && JSON.stringify(lastChanges) === JSON.stringify(weightChanges(beforeLast, versed, 0)),
+      `${lastChanges.length} listed, ${weightChanges(beforeLast, versed, 0).length} differ`)
     check('games with action cards are learned too', versed.gamesLearned === 4)
     for (const decision of ['play', 'buy', 'endActions', 'move', 'choose']) {
       const changed = changedWeights(decision, impartialBot, versed)
@@ -303,6 +402,13 @@ const main = async () => {
     await page.waitForTimeout(500)
     await page.screenshot({ path: 'runs/learning-bot-settings.png' })
     await closeSettings(page)
+    for (const [name, width] of [['wide', 1280], ['phone', 390]]) {
+      await page.setViewportSize({ width, height: 2400 })
+      await openSettings(page, 'Learning')
+      await page.waitForTimeout(300)
+      await page.screenshot({ path: `runs/learning-tab-${name}.png` })
+      await closeSettings(page)
+    }
     check('the page raised no errors', problems.length === 0, problems.join('; '))
     await context.close()
 
