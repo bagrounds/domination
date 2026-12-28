@@ -9,6 +9,8 @@ const entriesStore = 'entries'
 const generationsStore = 'generations'
 const roomIndex = 'room'
 const bothStores = [entriesStore, generationsStore]
+const learningStore = 'learning'
+const everyStore = [...bothStores, learningStore]
 
 // One step per schema version: step n takes a database from version n to
 // n + 1. Never edit a step that has shipped; append the next one.
@@ -16,6 +18,9 @@ const upgrades = [
   database => {
     database.createObjectStore(entriesStore, { keyPath: 'key' }).createIndex(roomIndex, roomIndex)
     database.createObjectStore(generationsStore, { keyPath: 'scope' })
+  },
+  database => {
+    database.createObjectStore(learningStore, { keyPath: 'key' })
   },
 ]
 
@@ -71,7 +76,7 @@ export const discard = connection => () => {
 
 // An origin can be shared: something else may have made a database by this
 // name. It is left alone.
-const hasStores = database => bothStores.every(store => database.objectStoreNames.contains(store))
+const hasStores = database => everyStore.every(store => database.objectStoreNames.contains(store))
 
 // Settles once: with the database, or with why it didn't open. A database
 // that opens after its request was given up on is closed again.
@@ -140,9 +145,10 @@ export const onSuperseded = connection => listener => () => {
   connection.listeners.push(listener)
 }
 
-// Runs `body` in one transaction and settles when the transaction does.
-// `body` returns a function giving the result once the transaction completed.
-const transact = (connection, mode, options, left, right, body) => (onError, onSuccess) => {
+// Runs `body` in one transaction over `stores` and settles when the
+// transaction does. `body` returns a function giving the result once the
+// transaction completed.
+const transact = (connection, stores, mode, options, left, right, body) => (onError, onSuccess) => {
   const state = { settled: false, abandoned: false }
   const settle = result => {
     if (state.settled) return
@@ -150,7 +156,7 @@ const transact = (connection, mode, options, left, right, body) => (onError, onS
     onSuccess(result)
   }
   try {
-    const transaction = connection.database.transaction(bothStores, mode, options)
+    const transaction = connection.database.transaction(stores, mode, options)
     const result = body(transaction, () => {
       state.abandoned = true
       transaction.abort()
@@ -188,7 +194,7 @@ const commitNow = transaction => {
 // can change these stores between the read and the write. `readKeys` and
 // `decide` run inside the transaction, synchronously.
 export const reviseImpl = connection => durability => readKeys => decide => outcomes => left => right =>
-  transact(connection, 'readwrite', { durability }, left, right, (transaction, abandon) => {
+  transact(connection, bothStores, 'readwrite', { durability }, left, right, (transaction, abandon) => {
     const entries = transaction.objectStore(entriesStore)
     const generations = transaction.objectStore(generationsStore)
     const allGenerations = generations.getAll()
@@ -215,7 +221,7 @@ export const reviseImpl = connection => durability => readKeys => decide => outc
 // The records of the rooms in `scopes` and at `keys`, with every generation,
 // all as of one moment.
 export const readImpl = connection => ({ scopes, keys }) => left => right =>
-  transact(connection, 'readonly', {}, left, right, transaction => {
+  transact(connection, bothStores, 'readonly', {}, left, right, transaction => {
     const entries = transaction.objectStore(entriesStore)
     const found = { records: [], generations: [] }
     const collect = records => {
@@ -236,7 +242,7 @@ export const readImpl = connection => ({ scopes, keys }) => left => right =>
 // Every record's key, room and size, one record at a time, so listing a
 // large database never holds all of its values at once.
 export const listImpl = connection => left => right =>
-  transact(connection, 'readonly', {}, left, right, transaction => {
+  transact(connection, bothStores, 'readonly', {}, left, right, transaction => {
     const listed = []
     const walk = transaction.objectStore(entriesStore).openCursor()
     walk.onsuccess = () => {
@@ -255,7 +261,7 @@ export const listImpl = connection => left => right =>
 // keys `keysOf` names for it and when they were last written. Rooms are
 // found by walking the room index's keys, so no other record is read.
 export const roomsImpl = just => nothing => connection => keysOf => left => right =>
-  transact(connection, 'readonly', {}, left, right, transaction => {
+  transact(connection, bothStores, 'readonly', {}, left, right, transaction => {
     const entries = transaction.objectStore(entriesStore)
     const rooms = []
     const keptRecord = ({ key, value, savedAt }) =>
@@ -279,6 +285,39 @@ export const roomsImpl = just => nothing => connection => keysOf => left => righ
       cursor.continue()
     }
     return () => rooms
+  })
+
+// What the Learning Bot keeps: its model, the Learning tab's settings and
+// one record per lesson, each a key and a JSON text.
+const isKept = record => record !== null && typeof record === 'object'
+  && isText(record.key) && isText(record.value)
+
+const keptOf = ({ key, value }) => ({ key, value })
+
+export const readLearningImpl = connection => left => right =>
+  transact(connection, [learningStore], 'readonly', {}, left, right, transaction => {
+    const found = { records: [] }
+    const all = transaction.objectStore(learningStore).getAll()
+    all.onsuccess = () => {
+      found.records = all.result.filter(isKept).map(keptOf)
+    }
+    return () => found.records
+  })
+
+export const writeLearningImpl = connection => durability => ({ puts, deletes }) => written => left => right =>
+  transact(connection, [learningStore], 'readwrite', { durability }, left, right, transaction => {
+    const kept = transaction.objectStore(learningStore)
+    puts.forEach(record => kept.put(keptOf(record)))
+    deletes.forEach(key => kept.delete(key))
+    commitNow(transaction)
+    return () => written
+  })
+
+export const clearLearningImpl = connection => cleared => left => right =>
+  transact(connection, [learningStore], 'readwrite', {}, left, right, transaction => {
+    transaction.objectStore(learningStore).clear()
+    commitNow(transaction)
+    return () => cleared
   })
 
 // Flushes run from a microtask: after the code that saved, before anything
