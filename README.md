@@ -30,7 +30,7 @@ or preview the latest push at [bagrounds.github.io/domination](https://bagrounds
 * The global room, one game shared by everyone without an invite link, is a tap away from the home screen (`#global`)
 * In game chat and game log
 * Bots (Settings → Bots): Big Money, Random, and a Learning Bot that learns on your device from every game it plays from start to finish, and says at the end of each game whether it did
-* Settings → Learning: what the Learning Bot's last game changed, its lesson history, and every weight of its model
+* Settings → Learning: what the Learning Bot's last game changed, its lesson history, and every weight of its model; type any of the eight numbers that govern how it plays and learns, restore the defaults, and copy its model and tuning to another device
 * Asynchronous play in game rooms: moves are kept in a free room mailbox (a Cloudflare Worker, `mailbox/`), so players who were offline catch up when they come back. Without a mailbox (the global room), games are versioned, so a device that comes back with an old game catches up instead of rewinding the others. Visible pages poll the mailbox and replace sockets that went silent, so a phone that slept catches up; a TLA+ model in `tla/` checks the sync algorithm (`tla/check`), and `e2e/` runs browser chaos tests against local servers ([design](docs/2026-11-03-async-play-design.md), [Cloudflare setup](docs/2026-11-03-async-play-cloudflare-setup.md))
 * Re-theming form: propose new names for cards, card text and game terms in Settings → Rename, then copy the mapping to share it
 * Bug reports: Settings → Debug opens this repository's GitHub bug form with the diagnostics filled in (the newest lines that fit in a link), or copies the full report
@@ -147,8 +147,8 @@ The `previous release` scenario checks that a database made before the Learning 
 `4d56001abc8f51ee08757bb0cdb4fe60ae07303c` and passed as `--previous-bundle <its app.js>`.
 
 Browser test of the Learning Bot: it plays games against the bot, then checks what the bot learned,
-what Settings → Learning shows of each lesson, that the model moves from local storage to the game database,
-and what a reload, an undo and a reset do to it (run `npm run bundle` first):
+what Settings → Learning shows of each lesson, that a typed tuning applies, persists, restores, copies and imports,
+that the model moves from local storage to the game database, and what a reload, an undo and a reset do to it (run `npm run bundle` first):
 ```sh
 cd e2e && npm ci
 npm run learning-bot

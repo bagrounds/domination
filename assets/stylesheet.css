@@ -1536,6 +1536,11 @@ main.at-home > .mailbox-status {
   display: block;
 }
 
+.learning-transfer label {
+  display: block;
+  margin-top: 0.8em;
+}
+
 .learning-pasted {
   display: block;
   box-sizing: border-box;
