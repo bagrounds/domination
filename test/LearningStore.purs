@@ -11,6 +11,7 @@ import Domination.Capability.LearningStore as LearningStore
 import Domination.Capability.RoomDatabase (Connection)
 import Domination.Capability.RoomDatabase as RoomDatabase
 import Domination.Data.AI.Learning (Model, Outcome(..), blankModel, initialModel, learn)
+import Domination.Data.AI.Learning.Tuning (defaultTuning)
 import Domination.Data.AI.Learning.Archive (lessonKey, modelRecord, restore, settingsRecord, usableModel)
 import Domination.Data.AI.Learning.Preferences (defaults)
 import Domination.Data.LearningRecord (Stored, modelKey, noChanges)
@@ -69,7 +70,7 @@ held = connecting >>= either (const $ pure []) \connection ->
   either (const []) identity <$> RoomDatabase.readLearning connection <* liftEffect (RoomDatabase.discard connection)
 
 trained :: Model
-trained = learn lesson $ learn lesson initialModel
+trained = learn defaultTuning lesson $ learn defaultTuning lesson initialModel
   where
     lesson = { verdict: { outcome: Won, score: 40 }, experience: mempty }
 

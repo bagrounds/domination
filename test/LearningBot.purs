@@ -33,11 +33,12 @@ import Domination.Capability.Log (class Log)
 import Domination.Capability.Random (class Random, RandomM, randomBoolean, randomElement, randomIntBetween, runRandomM, shuffle)
 import Domination.Data.AI (Bot)
 import Domination.Data.AI as AI
-import Domination.Data.AI.Learning (Experience, Model, Outcome(..), Verdict, averageReward, blankModel, decideWith, decisionCount, drawnIndex, gamesLearned, initialModel, learn, likelihoods, reward, startingFrom, verdictFor, weights)
+import Domination.Data.AI.Learning (Decision, Experience, Lesson, Model, Option, Outcome(..), Verdict, averageReward, blankModel, decisionCount, drawnIndex, gamesLearned, initialModel, startingFrom, verdictFor, weights)
 import Domination.Data.AI.Learning as Learning
 import Domination.Data.AI.Learning.Checkpoint (Checkpoint(..), checkpoint, fingerprint, resume)
 import Domination.Data.AI.Learning.Episode (Conclusion(..), Episode(..), Following, Gap(..), Moment, Report(..), begun, describe, forget, observe, record)
 import Domination.Data.AI.Learning.Features (features)
+import Domination.Data.AI.Learning.Tuning (defaultTuning)
 import Domination.Data.AI.Learning.Vector (Vector, clampedTo, component, dimensions, dot, fromEntries, largest, minus, scale, shortenedTo, toEntries)
 import Domination.Data.AI.Strategy (Strategy(..), allStrategies, botName)
 import Domination.Data.Card (Card)
@@ -78,6 +79,20 @@ learning_bot_tests =
     <> roster_tests
     <> storage_tests
     <> simulation_tests
+
+-- ── The bot under its default tuning ──
+
+likelihoods :: Model -> NEA.NonEmptyArray Vector -> NEA.NonEmptyArray Number
+likelihoods = Learning.likelihoods defaultTuning
+
+decideWith :: forall a. Model -> NEA.NonEmptyArray (Option a) -> Number -> Decision a
+decideWith = Learning.decideWith defaultTuning
+
+reward :: Verdict -> Number
+reward = Learning.reward defaultTuning
+
+learn :: Lesson -> Model -> Model
+learn = Learning.learn defaultTuning
 
 -- ── Vectors ──
 
@@ -647,7 +662,7 @@ candidate_tests =
 makes_every_play :: Game -> Effect Result
 makes_every_play game = quietly do
   offered <- AI.candidatePlays bot game >>= Array.filterA (AI.isProgressingPlay game)
-  made <- replicateA 200 $ map _.chosen <$> AI.generateBotDecision blankModel bot game
+  made <- replicateA 200 $ map _.chosen <$> AI.generateBotDecision defaultTuning blankModel bot game
   pure $ (Array.length offered > 1 && all (\play -> Array.elem (Right play) made) offered)
     <?> "of " <> show (Array.length offered) <> " plays, made " <> show (Array.length $ Array.nubEq made)
   where
@@ -1167,7 +1182,7 @@ play_steps model bots cards maxSteps = tailRecM play_step <<< { remaining: maxSt
         Just _, _ -> stop $ Right played
         Nothing, Nothing -> stop $ Left "no bot found for the acting player"
         Nothing, Just _ | remaining <= 0 -> stop $ Left "the game did not finish within the step limit"
-        Nothing, Just bot -> AI.generateBotDecision model bot game >>= case _ of
+        Nothing, Just bot -> AI.generateBotDecision defaultTuning model bot game >>= case _ of
           Left err -> stop $ Left err
           Right decision -> Engine.makeAutoPlay decision.chosen game >>= case _ of
             Left err -> stop $ Left $ "the rules refused " <> show decision.chosen <> ": " <> err
