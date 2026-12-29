@@ -28,3 +28,4 @@ data GameEvent
   | GameLearned Lesson
   | GameNotLearned Gap
   | SaveCheckpoint Checkpoint
+  | LessonRequested

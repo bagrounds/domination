@@ -15,6 +15,7 @@ import Prelude
 
 import Control.Monad.Except.Trans (ExceptT(..), runExceptT)
 import Data.Array (head, mapMaybe, null, partition)
+import Domination.Data.LearningRecord (storedSize)
 import Data.Either (Either(..), either, hush)
 import Data.Maybe (Maybe(..), isJust, maybe)
 import Data.Traversable (traverse)
@@ -98,8 +99,9 @@ inDatabase operation = mapLeft describeBrowserFailure
 
 discoverArea :: Area -> Aff (Either String (Array Entry))
 discoverArea = case _ of
-  GameDatabase -> map (map \{ key, size } -> { locator: DatabaseRecord key, size: Just size })
-    <$> inDatabase RoomDatabase.list
+  GameDatabase -> runExceptT $ append
+    <$> (map (\{ key, size } -> { locator: DatabaseRecord key, size: Just size }) <$> ExceptT (inDatabase RoomDatabase.list))
+    <*> (learningEntry <$> ExceptT (inDatabase RoomDatabase.readLearning))
   LocalStorage -> liftEffect $ map (map $ sized $ WebStorageKey Local) <$> failable localEntries
   SessionStorage -> liftEffect $ map (map $ sized $ WebStorageKey Session) <$> failable sessionEntries
   Cookies -> liftEffect $ map (map $ sized Cookie) <$> failable cookieEntries
@@ -111,6 +113,13 @@ discoverArea = case _ of
     <$> fromEffectFnAff (failable registrationEntriesImpl)
   OriginFiles -> map (map \{ name, size } -> { locator: OriginFile name, size })
     <$> fromEffectFnAff (failable $ fileEntriesImpl Just Nothing)
+
+-- | Everything the Learning Bot keeps, as one entry; none when it keeps
+-- | nothing.
+learningEntry :: forall r. Array { key :: String, value :: String | r } -> Array Entry
+learningEntry kept
+  | null kept = []
+  | otherwise = [ { locator: LearningData, size: Just $ storedSize $ (\{ key, value } -> { key, value }) <$> kept } ]
 
 discover :: Aff Discovery
 discover = { origin: _, areas: _, estimate: _ }
@@ -135,12 +144,16 @@ remover = case _ of
   Registration { scope } -> Just $ unregisterImpl scope
   OriginFile name -> Just $ removeFileImpl name
   DatabaseRecord _ -> Nothing
+  LearningData -> Nothing
   Cookie _ -> Nothing
 
 removeOne :: Locator -> Aff Removal
-removeOne = remover >>> maybe
-  (pure $ Failed "a script can't reliably remove cookies")
-  \removeIt -> fromEffectFnAff $ removeIt Removed Waiting Failed
+removeOne = case _ of
+  LearningData -> either Failed (const Removed) <$> inDatabase RoomDatabase.clearLearning
+  locator -> maybe
+    (pure $ Failed "a script can't reliably remove cookies")
+    (\removeIt -> fromEffectFnAff $ removeIt Removed Waiting Failed)
+    (remover locator)
 
 recordKey :: Locator -> Maybe String
 recordKey = case _ of

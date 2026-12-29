@@ -1,12 +1,14 @@
 -- | The browser edge of the game database: IndexedDB, holding one record per
 -- | room storage key and one generation per room
--- | (Domination.Data.RoomRecord). Every operation is one transaction and
--- | reports how that transaction ended.
+-- | (Domination.Data.RoomRecord), and what the Learning Bot keeps
+-- | (Domination.Data.LearningRecord). Every operation is one
+-- | transaction and reports how that transaction ended.
 module Domination.Capability.RoomDatabase
   ( Connection
   , Durability(..)
   , Listed
   , Outcome(..)
+  , clearLearning
   , connect
   , defer
   , discard
@@ -15,9 +17,11 @@ module Domination.Capability.RoomDatabase
   , open
   , openTimeout
   , readKeys
+  , readLearning
   , readRoom
   , revise
   , rooms
+  , writeLearning
   ) where
 
 import Prelude
@@ -26,6 +30,7 @@ import Data.Either (Either(..))
 import Data.Generic.Rep (class Generic)
 import Data.Maybe (Maybe(..))
 import Data.Show.Generic (genericShow)
+import Domination.Data.LearningRecord (Changes, Stored)
 import Domination.Data.RoomRecord (Decision(..), Found, KeptRoom, Revision, databaseName, noRevision)
 import Domination.Data.StorageError (BrowserFailure)
 import Effect (Effect)
@@ -146,3 +151,22 @@ list = failable <<< listImpl
 -- | records at the keys `keysOf` names for that scope, as of one moment.
 rooms :: Connection -> (String -> Array String) -> Aff (Either BrowserFailure (Array KeptRoom))
 rooms connection = failable <<< roomsImpl (Just <<< Milliseconds) Nothing connection
+
+foreign import readLearningImpl :: Connection -> Failable (Array Stored)
+
+foreign import writeLearningImpl :: Connection -> String -> Changes -> Unit -> Failable Unit
+
+foreign import clearLearningImpl :: Connection -> Unit -> Failable Unit
+
+-- | Everything the Learning Bot keeps, as of one moment.
+readLearning :: Connection -> Aff (Either BrowserFailure (Array Stored))
+readLearning = failable <<< readLearningImpl
+
+-- | Puts and deletes the Learning Bot's records, all together or not at all.
+writeLearning :: Connection -> Durability -> Changes -> Aff (Either BrowserFailure Unit)
+writeLearning connection durability changes = failable
+  $ writeLearningImpl connection (durabilityName durability) changes unit
+
+-- | Deletes everything the Learning Bot keeps.
+clearLearning :: Connection -> Aff (Either BrowserFailure Unit)
+clearLearning connection = failable $ clearLearningImpl connection unit

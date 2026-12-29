@@ -9,7 +9,8 @@
 --| * **Event Handling**: The process of responding to incoming events and messages.
 module AppAction where
 
-import AppState (AppState, SettingsTab)
+import AppState (AppState, ModelSort, SettingsTab)
+import Data.Maybe (Maybe)
 import Data.Lens.Lens (Lens')
 import Domination.Data.AI.Strategy (Strategy)
 import Domination.Data.Card (CardSpec)
@@ -54,6 +55,11 @@ data AppAction
   | AskToResetLearning
   | CancelLearningReset
   | ResetLearning
+  | ShowLearning
+  | OpenLesson (Maybe Int)
+  | SortModel ModelSort
+  | FilterModel String
+  | TypeLearningSetting String String
   | SwitchSettingsTab SettingsTab
   | CopyBugReport
   | ClearDebugLog

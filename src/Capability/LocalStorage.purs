@@ -2,7 +2,8 @@
 -- | room state lived before the game database
 -- | (Domination.Capability.RoomStore).
 module Domination.Capability.LocalStorage
-  ( legacyRoomState
+  ( legacyLearningModel
+  , legacyRoomState
   , loadStorage
   , saveStorage
   ) where
@@ -16,6 +17,7 @@ import Data.Either (Either(..), hush, note)
 import Data.Maybe (Maybe(..), fromMaybe)
 import Data.String as String
 import Domination.Capability.ClearGeneration as ClearGeneration
+import Domination.Capability.LearningStore (LegacyModel)
 import Domination.Capability.RoomStore (Legacy)
 import Domination.Data.RoomScope (LegacyEntry, legacyRecords)
 import Domination.Data.StorageError (BrowserFailure, LoadError(..), SaveError(..), describeBrowserFailure, saveError)
@@ -52,6 +54,22 @@ legacyRoomState =
   }
   where
     moved = fromMaybe false <<< hush <$> loadStorage (OnDevice RoomsInDatabase)
+
+-- | The Learning Bot's model as an older version of Domination left it in
+-- | localStorage, read only when `usable` takes its text for a model.
+legacyLearningModel :: (String -> Boolean) -> LegacyModel
+legacyLearningModel usable =
+  { read: (hush >=> identity >=> \value -> if usable value then Just value else Nothing)
+      <$> getItemFFI Left Right Just Nothing key
+  , remove: removeIfUnchanged key
+  , save: \value -> ClearGeneration.isCurrent >>=
+      if _
+      then mapLeft (saveError { key, chars: String.length value }) <$> setItemFFI Left (Right unit) key value
+      else pure $ Left $ Superseded { key }
+  , databaseWorked: fromMaybe false <<< hush <$> loadStorage (OnDevice RoomsInDatabase)
+  }
+  where
+    key = printKey $ OnDevice LearningModel
 
 -- | Removes the entry at a name only while it still holds the given value;
 -- | tells whether it did.

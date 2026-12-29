@@ -102,6 +102,7 @@ locatorGen ctx = oneOf $ NEA.cons'
   , (\s -> Registration { scope: s, script: s <> "sw.js" }) <$> oneOf (NEA.cons' (pure scope) [ ("https://other.example/" <> _) <$> strangeNameGen ])
   , OriginFile <$> strangeNameGen
   , Cookie <$> strangeNameGen
+  , pure LearningData
   ]
 
 -- | Entries as a browser lists them: each locator at most once.
@@ -258,11 +259,11 @@ plan_tests =
         pure $ map (show <<< _.locator) plan.items == map (show <<< _.locator) (filter inRoom items)
           <?> show code
     }
-  , { name: "∀ entries: clearing all Domination data removes only names Domination writes"
+  , { name: "∀ entries: clearing all Domination data removes only names Domination writes, and the Learning Bot's data"
     , test: quick_check 200 do
         { ctx, items } <- scenarioGen
         let plan = removalPlan ctx items AllDomination
-        pure $ all (isKnown <<< _.owner) plan.items <?> show (_.locator <$> plan.items)
+        pure $ all (\i -> isKnown i.owner || isLearning i) plan.items <?> show (_.locator <$> plan.items)
     }
   , { name: "∀ selection: no plan removes the clear counter, cookies, or the running app's files (except Reinstall)"
     , test: quick_check 200 do
@@ -271,15 +272,15 @@ plan_tests =
         let plan = removalPlan ctx items selection
         pure $ (selection == ReinstallAppFiles || all isDeletable plan.items) <?> show selection
     }
-  , { name: "∀ selection: a plan advances the clear counter exactly when it removes a key pages hold"
+  , { name: "∀ selection: a plan advances the clear counter exactly when it removes a key, or learning data, that pages hold"
     , test: quick_check 300 do
         { ctx, items } <- scenarioGen
         selection <- selectionGen ctx items
         let plan = removalPlan ctx items selection
-        pure $ plan.advancesGeneration == any (maybe false isHeldInMemory <<< knownKey) plan.items
+        pure $ plan.advancesGeneration == any (\i -> isLearning i || maybe false isHeldInMemory (knownKey i)) plan.items
           <?> show selection
     }
-  , { name: "∀ selection but Reinstall: this page reloads exactly when it holds a removed key"
+  , { name: "∀ selection but Reinstall: this page reloads exactly when it holds a removed key or the learning data goes"
     , test: quick_check 300 do
         { ctx, items } <- scenarioGen
         selection <- selectionGen ctx items
@@ -289,7 +290,7 @@ plan_tests =
             InRoom room _ -> room == ctx.room
             OnDevice _ -> true
         pure $ (selection == ReinstallAppFiles
-            || plan.reloadsThisPage == any (maybe false heldHere <<< knownKey) plan.items)
+            || plan.reloadsThisPage == any (\i -> isLearning i || maybe false heldHere (knownKey i)) plan.items)
           <?> show selection
     }
   , { name: "∀ entries: Reinstall removes Domination's app files and reloads"
@@ -336,6 +337,10 @@ isKnown :: Owner -> Boolean
 isKnown = case _ of
   Known _ -> true
   _ -> false
+
+-- | Every page holds the Learning Bot's model, whatever its room.
+isLearning :: Item -> Boolean
+isLearning = (_ == LearningBot) <<< _.owner
 
 isAppShell :: Owner -> Boolean
 isAppShell = case _ of

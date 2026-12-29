@@ -20,6 +20,7 @@ import Data.Lens.Lens (Lens', Lens)
 import Data.Lens.Record (prop)
 import Data.Lens.Setter ((%~))
 import Data.Array (deleteAt, elem, length, snoc)
+import Data.Map (Map)
 import Data.Maybe (Maybe(..), maybe)
 import Type.Proxy (Proxy(..))
 import Data.Tuple (Tuple(..))
@@ -27,6 +28,8 @@ import Effect.Aff (Milliseconds(..))
 import Domination.Capability.Broadcast.WebSocket (WebSocketBroadcaster)
 import Domination.Data.AI.Learning (Model, initialModel)
 import Domination.Data.AI.Learning.Episode (Report)
+import Domination.Data.AI.Learning.Journal (Journal, noLessons)
+import Domination.Data.AI.Learning.Preferences (Preferences, defaults)
 import Domination.Data.AI.Strategy (Strategy(..))
 import Domination.Data.BugForm (prefilledUrl)
 import Domination.Data.Card (Card, CardSpec(..))
@@ -55,6 +58,7 @@ type ClientInfo =
 data SettingsTab
   = GameSetupTab
   | BotsTab
+  | LearningTab
   | KingdomTab
   | RenameTab
   | ConnectionTab
@@ -64,12 +68,13 @@ data SettingsTab
 derive instance eqSettingsTab :: Eq SettingsTab
 
 settingsTabs :: Array SettingsTab
-settingsTabs = [ GameSetupTab, BotsTab, KingdomTab, RenameTab, ConnectionTab, StorageTab, DebugTab ]
+settingsTabs = [ GameSetupTab, BotsTab, LearningTab, KingdomTab, RenameTab, ConnectionTab, StorageTab, DebugTab ]
 
 settingsTabLabel :: SettingsTab -> String
 settingsTabLabel = case _ of
   GameSetupTab -> "Game"
   BotsTab -> "Bots"
+  LearningTab -> "Learning"
   KingdomTab -> "Kingdom"
   RenameTab -> "Rename"
   ConnectionTab -> "Connection"
@@ -163,14 +168,43 @@ type AppState =
 -- | `model`: what the Learning Bot has learned on this device.
 -- | `confirmingReset`: a reset waiting for its second tap.
 -- | `lastGame`: what became of the last game this page saw the bot finish.
+-- | `journal`: the lessons kept, and `notKept`: why none are, when the game
+-- | database can't be used.
+-- | `opened`: the lesson the Learning tab shows, when it isn't the latest.
+-- | `sort` and `filter`: how the tab lists the model's weights.
+-- | `refused`: what was last typed into a setting and why it wasn't taken.
 type Learning =
   { model :: Model
   , confirmingReset :: Boolean
   , lastGame :: Maybe Report
+  , preferences :: Preferences
+  , journal :: Journal
+  , notKept :: Maybe String
+  , opened :: Maybe Int
+  , sort :: ModelSort
+  , filter :: String
+  , refused :: Map String Refusal
   }
 
+type Refusal = { text :: String, reason :: String }
+
+data ModelSort = BySize | ByDrift | ByName
+
+derive instance eqModelSort :: Eq ModelSort
+
 knowing :: Model -> Learning
-knowing model = { model, confirmingReset: false, lastGame: Nothing }
+knowing model =
+  { model
+  , confirmingReset: false
+  , lastGame: Nothing
+  , preferences: defaults
+  , journal: noLessons
+  , notKept: Nothing
+  , opened: Nothing
+  , sort: BySize
+  , filter: ""
+  , refused: Map.empty
+  }
 
 _card :: Lens' CardSpec Card
 _card = lens' f

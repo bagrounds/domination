@@ -2,15 +2,18 @@
 -- | over the plays it could make, and one small policy-gradient step per
 -- | finished game. Nothing here knows about the browser or the UI.
 module Domination.Data.AI.Learning
-  ( Decision
+  ( Constant
+  , Decision
   , Experience
   , Lesson
   , Model
   , Option
   , Outcome(..)
+  , Study
   , Verdict
   , averageReward
   , blankModel
+  , constants
   , decide
   , decideWith
   , decisionCount
@@ -20,9 +23,12 @@ module Domination.Data.AI.Learning
   , learn
   , likelihoods
   , reward
+  , rewardDeviation
   , schema
   , startingFrom
+  , study
   , verdictFor
+  , weightLimit
   , weights
   ) where
 
@@ -32,10 +38,10 @@ import Data.Argonaut.Core (Json)
 import Data.Argonaut.Decode.Class (class DecodeJson, decodeJson)
 import Data.Argonaut.Decode.Error (JsonDecodeError(..))
 import Data.Argonaut.Encode.Class (class EncodeJson, encodeJson)
-import Data.Array (elem, filter, length)
+import Data.Array (elem, filter, find, length)
 import Data.Array.NonEmpty (NonEmptyArray)
 import Data.Array.NonEmpty as NEA
-import Data.Either (Either(..))
+import Data.Either (Either(..), note)
 import Data.Foldable (fold, maximum, sum)
 import Data.Generic.Rep (class Generic)
 import Data.Int (toNumber)
@@ -44,9 +50,10 @@ import Data.Maybe (Maybe, fromMaybe)
 import Data.Number (abs, exp)
 import Data.Show.Generic (genericShow)
 import Data.Traversable (scanl)
+import Data.Tuple (Tuple(..))
 import Domination.Capability.Random (class Random, randomIntBetween)
 import Domination.Data.AI.Learning.Pretrained as Pretrained
-import Domination.Data.AI.Learning.Vector (Vector, clampedTo, dot, minus, scale, shortenedTo)
+import Domination.Data.AI.Learning.Vector (Vector, clampedTo, dot, minus, scale, shortenedTo, toEntries)
 import Domination.Data.Game (Game)
 import Domination.Data.Player as Player
 import Domination.Data.Points as Points
@@ -123,6 +130,10 @@ weights (Model model) = model.weights
 
 averageReward :: Model -> Number
 averageReward (Model model) = model.averageReward
+
+-- | How far the model's games usually land from what it expected.
+rewardDeviation :: Model -> Number
+rewardDeviation (Model model) = model.rewardDeviation
 
 gamesLearned :: Model -> Int
 gamesLearned (Model model) = model.gamesLearned
@@ -229,6 +240,13 @@ derive instance genericOutcome :: Generic Outcome _
 instance showOutcome :: Show Outcome where
   show = genericShow
 
+instance encodeJsonOutcome :: EncodeJson Outcome where
+  encodeJson = encodeJson <<< show
+
+instance decodeJsonOutcome :: DecodeJson Outcome where
+  decodeJson json = decodeJson json >>= \name ->
+    note (Named "outcome" $ UnexpectedValue json) $ find (show >>> eq name) [ Won, Tied, Lost ]
+
 -- | How a finished game went for one seat.
 type Verdict = { outcome :: Outcome, score :: Int }
 
@@ -267,27 +285,86 @@ tanh x = one - 2.0 / (exp (2.0 * x) + one)
 
 type Lesson = { verdict :: Verdict, experience :: Experience }
 
+-- | The working of one update. `wanted` and `used` differ where a limit
+-- | held the lesson back. `pinned` names the weights the lesson left at
+-- | the weight limit. `model` is the model after the lesson.
+type Study =
+  { verdict :: Verdict
+  , decisions :: Int
+  , reward :: Number
+  , expected :: Number
+  , typicalSurprise :: Number
+  , advantage :: { wanted :: Number, used :: Number }
+  , step :: { wanted :: Vector, used :: Vector }
+  , pinned :: Array String
+  , model :: Model
+  }
+
 -- | One step for one finished game: toward the plays made when the game
 -- | went better than the model's games have been going, away when it went
 -- | worse. How much better is measured against how much its games vary, so
 -- | a bot that loses every game still learns from losing by less. The first
 -- | game only tells the model what to expect.
-learn :: Lesson -> Model -> Model
-learn { verdict, experience } (Model model) = Model
-  { weights: clampedTo weightLimit $ model.weights
-      <> shortenedTo stepLimit (scale (learningRate * advantage) $ averageDirection experience)
-  , averageReward: model.averageReward + rateAfter model.gamesLearned * surprise
-  , rewardDeviation: deviation
-  , gamesLearned: model.gamesLearned + one
+study :: Lesson -> Model -> Study
+study { verdict, experience } (Model model) =
+  { verdict
+  , decisions: decisionCount experience
+  , reward: earned
+  , expected: model.averageReward
+  , typicalSurprise: deviation
+  , advantage: { wanted: wantedAdvantage, used: advantage }
+  , step: { wanted: wantedStep, used: step }
+  , pinned: pinnedIn learned
+  , model: Model
+      { weights: learned
+      , averageReward: model.averageReward + rateAfter model.gamesLearned * surprise
+      , rewardDeviation: deviation
+      , gamesLearned: model.gamesLearned + one
+      }
   }
   where
-    surprise = reward verdict - model.averageReward
+    earned = reward verdict
+    surprise = earned - model.averageReward
     deviation = model.rewardDeviation
       + rateAfter (model.gamesLearned - one) * (abs surprise - model.rewardDeviation)
-    advantage =
+    wantedAdvantage =
       if model.gamesLearned == zero
       then zero
-      else clamp (-advantageLimit) advantageLimit $ surprise / max smallestDeviation deviation
+      else surprise / max smallestDeviation deviation
+    advantage = clamp (-advantageLimit) advantageLimit wantedAdvantage
+    wantedStep = scale (learningRate * advantage) $ averageDirection experience
+    step = shortenedTo stepLimit wantedStep
+    learned = clampedTo weightLimit $ model.weights <> step
+
+-- | What a lesson makes of a model: the lesson's working, less the working.
+learn :: Lesson -> Model -> Model
+learn lesson = _.model <<< study lesson
+
+pinnedIn :: Vector -> Array String
+pinnedIn = toEntries >>> filter (\(Tuple _ weight) -> abs weight >= weightLimit) >>> map \(Tuple name _) -> name
+
+type Constant = { name :: String, value :: Number, explanation :: String }
+
+-- | The numbers that govern how the bot plays and learns, for showing.
+constants :: Array Constant
+constants =
+  [ { name: "temperature", value: temperature
+    , explanation: "How random its play is: lower picks the best-scoring play more often." }
+  , { name: "learningRate", value: learningRate
+    , explanation: "How far one game moves the weights." }
+  , { name: "averagingRate", value: averagingRate
+    , explanation: "How quickly it forgets how older games went: 0.1 is roughly the last ten games." }
+  , { name: "advantageLimit", value: advantageLimit
+    , explanation: "The most any one game counts, in typical games better or worse than expected." }
+  , { name: "smallestDeviation", value: smallestDeviation
+    , explanation: "The least its games are taken to vary by, so a run of identical games can't make the next one count without limit." }
+  , { name: "stepLimit", value: stepLimit
+    , explanation: "The furthest one game moves any one weight." }
+  , { name: "weightLimit", value: weightLimit
+    , explanation: "The furthest any weight gets from zero, so no one feature decides every play for good." }
+  , { name: "scoreScale", value: scoreScale
+    , explanation: "The score that earns about three quarters of the score's half of the reward." }
+  ]
 
 -- | A plain average over the first games, then one that forgets.
 rateAfter :: Int -> Number

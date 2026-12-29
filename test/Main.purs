@@ -76,6 +76,8 @@ import Test.Problem (problem_tests)
 import Test.Chat (chat_tests)
 import Test.Home (home_tests)
 import Test.LearningBot (learning_bot_tests)
+import Test.LearningStore (learning_store_tests)
+import Test.LearningTab (learning_tab_tests)
 import Test.LogicalClock (logical_clock_tests)
 import Test.Resync (resync_tests)
 import Test.Mailbox (mailbox_tests)
@@ -124,6 +126,7 @@ sections =
       , { name: "Property-Based Tests", tests: property_tests }
       , { name: "AI Bot Tests", tests: ai_tests }
       , { name: "Learning Bot", tests: learning_bot_tests }
+      , { name: "Learning Tab", tests: learning_tab_tests }
       , { name: "Rooms", tests: room_tests }
       , { name: "Routes", tests: route_tests }
       , { name: "Home", tests: home_tests }
@@ -140,7 +143,9 @@ sections =
       , { name: "Room Records", tests: room_record_tests }
       ]
   )
-  <> [ { name: "Game Database", run: run_aff_section "Game Database" room_store_tests } ]
+  <> [ { name: "Game Database", run: run_aff_section "Game Database" room_store_tests }
+     , { name: "Learning Store", run: run_aff_section "Learning Store" learning_store_tests }
+     ]
 
 type Tally = { passed :: Int, failed :: Int }
 
