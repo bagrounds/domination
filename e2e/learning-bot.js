@@ -391,12 +391,18 @@ const main = async () => {
       const changed = changedWeights(decision, impartialBot, versed)
       check(`the bot learned from its "${decision}" decisions`, changed.length > 0, changed.slice(0, 4).join(', '))
     }
-    check('the game-over report is on screen, under the standings', await page.evaluate(() => {
+    const placement = await page.evaluate(() => {
       const report = document.querySelector('.learning-report').getBoundingClientRect()
       const standings = document.querySelector('.standings-table').getBoundingClientRect()
       const hit = document.elementFromPoint(report.left + report.width / 2, report.top + report.height / 2)
-      return report.top >= standings.bottom && report.bottom <= innerHeight && hit !== null && hit.closest('.learning-report') !== null
-    }))
+      const scrolled = Array.from(document.querySelectorAll('*')).filter(element => element.scrollTop > 0)
+        .map(element => `${element.tagName}.${element.className}:${element.scrollTop}`)
+      return {
+        onScreen: report.top >= standings.bottom && report.bottom <= innerHeight && hit !== null && hit.closest('.learning-report') !== null,
+        detail: `report ${Math.round(report.top)}-${Math.round(report.bottom)}, standings end ${Math.round(standings.bottom)}, window ${innerHeight}, scrolled: ${scrolled.join(' ')}`,
+      }
+    })
+    check('the game-over report is on screen, under the standings', placement.onScreen, placement.detail)
     await page.screenshot({ path: 'runs/learning-bot-game-over.png' })
     await openSettings(page, 'Bots')
     await page.waitForTimeout(500)
