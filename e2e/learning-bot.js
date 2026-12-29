@@ -409,6 +409,8 @@ const main = async () => {
     await page.waitForTimeout(500)
     await page.screenshot({ path: 'runs/learning-bot-settings.png' })
     await closeSettings(page)
+    await typeSetting(page, 'smallestListed', '0.03')
+    await closeSettings(page)
     for (const [name, width] of [['wide', 1280], ['phone', 390]]) {
       await page.setViewportSize({ width, height: 2400 })
       await openSettings(page, 'Learning')

@@ -7,12 +7,16 @@
 // build) and pages reload into the new one, as they do after a real deploy.
 //
 // usage: node storage.js --old-bundle <path to the old release's app.js>
+//                        [--previous-bundle <path to the app.js of the release before the learning store>]
 //                        [--only <scenario name>]
 //
 // The old bundle is built from the commit before the game database:
 //   git worktree add /tmp/old 19aa52d2f61796b68ecf4fbbbd5788dc4c071766 && cd /tmp/old && npm ci && npm run bundle
 // (then pass /tmp/old/dist/app.js), and this build with `npm run bundle` at
-// the root.
+// the root. The "previous release" scenario needs the last release whose
+// database was at version 1, built the same way from
+//   4d56001abc8f51ee08757bb0cdb4fe60ae07303c
+// and passed as --previous-bundle.
 import { chromium } from 'playwright-core'
 import { fileURLToPath } from 'node:url'
 import { startServers } from './servers.js'
@@ -21,6 +25,7 @@ const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, arg, i, all
   arg.startsWith('--') ? [...pairs, [arg.slice(2), all[i + 1]]] : pairs, []))
 const chrome = process.env.CHROME ?? '/usr/bin/google-chrome'
 const oldBundle = args['old-bundle']
+const previousBundle = args['previous-bundle']
 const newBundle = fileURLToPath(new URL('../dist/app.js', import.meta.url))
 const bundlePath = '/dist/app.js'
 
@@ -324,7 +329,7 @@ const scenarios = [
       await play(page, 3)
       const stored = await storage(page)
       check.equal('room keys in localStorage', stored.localRoomKeys, [])
-      check.equal('database version', stored.database.version, 1)
+      check.equal('database version', stored.database.version, 2)
       check.equal('database records', databaseKeys(stored),
         ['game_state', 'game_state_0', 'game_state_1', 'game_state_2', 'game_state_3', 'game_version', 'seat'])
       check.equal('record rooms', [...new Set(stored.database.entries.map(entry => entry.room))], ['*'])
@@ -729,6 +734,47 @@ const scenarios = [
       check.ok('the saved chat is back', chat.includes('kept in the database'))
       check.ok('nothing from the unsaved page replaced it', !chat.includes('typed without the database'))
       check.equal('generation', generation(stored, '*'), 0)
+    },
+  },
+  {
+    name: 'previous release',
+    about: 'a database made by the release before the learning store opens with its rooms intact, one version on',
+    run: async ({ browser, servers, check }) => {
+      if (previousBundle === undefined) {
+        check.ok('--previous-bundle names the app.js of the release before the learning store', false)
+        return
+      }
+      deploy(servers, previousBundle)
+      const device = await makeDevice(browser, servers)
+      const away = await device.open('other1')
+      await startGame(away)
+      await play(away, 2)
+      await away.close()
+      const page = await device.open()
+      await startGame(page)
+      await play(page, 3)
+      await say(page, 'kept across the upgrade')
+      const before = await storage(page)
+      check.equal('the previous release\'s database version', before.database.version, 1)
+
+      deploy(servers, newBundle)
+      await reload(page)
+      const after = await storage(page)
+      const games = stored => stored.database.entries
+        .filter(entry => /game_state|chat/.test(entry.key))
+        .map(({ key, room, value }) => ({ key, room, value }))
+      check.equal('database version after the upgrade', after.database.version, 2)
+      check.ok('the previous release saved both rooms', games(before).some(entry => entry.room === 'other1')
+        && games(before).some(entry => entry.room === '*'), JSON.stringify(databaseKeys(before)))
+      check.equal('every room\'s games and chat', games(after), games(before))
+      check.equal('generations', after.database.generations, before.database.generations)
+      check.equal('room keys in localStorage', after.localRoomKeys, [])
+      check.equal('step after the upgrade', await savedStep(page), 3)
+      check.ok('the chat is shown', (await page.textContent('.chat-history')).includes('kept across the upgrade'))
+      check.equal('problems', await problem(page), null)
+      await play(page, 1)
+      check.equal('the upgraded database takes the next save', await savedStep(page), 4)
+      check.ok('the Learning Bot\'s data is in the database', logged(page, 'the Learning Bot\'s data is in the game database').length > 0)
     },
   },
   {

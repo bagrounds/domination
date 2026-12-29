@@ -1417,11 +1417,11 @@ main.at-home > .mailbox-status {
   text-align: left;
 }
 
-.learning-feature {
+.learning-tab .learning-feature {
   text-align: left;
 }
 
-.learning-feature code {
+.learning-tab .learning-feature code {
   display: block;
   color: #999;
   font-size: 0.85em;
