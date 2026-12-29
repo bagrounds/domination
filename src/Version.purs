@@ -15,5 +15,5 @@ data Version = Version Int Int Int
 version :: Version
 version = Version major minor patch where
   major = 0
-  minor = 51
+  minor = 52
   patch = 0
