@@ -418,6 +418,26 @@ const main = async () => {
       await page.screenshot({ path: `runs/learning-tab-${name}.png` })
       await closeSettings(page)
     }
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await openSettings(page, 'Storage')
+    await page.waitForSelector('.storage-group')
+    const preferences = page.locator('.storage-group', { has: page.locator('summary:has-text("Preferences")') })
+    await preferences.locator('summary').click()
+    const learningData = preferences.locator('.storage-item', { has: page.locator('.storage-item-label:has-text("Learning Bot: model")') })
+    check('the Storage tab lists the learning data as one entry with its size',
+      await learningData.count() === 1 && /^[0-9,]+ characters$/.test(await learningData.locator('.storage-item-size').textContent()),
+      await learningData.count() === 1 ? await learningData.locator('.storage-item-size').textContent() : `${await learningData.count()} entries`)
+    await learningData.locator('button:text-is("Delete")').click()
+    const warning = await learningData.locator('.storage-confirm').textContent()
+    await Promise.all([
+      page.waitForEvent('load'),
+      learningData.locator('.storage-confirm button:text-is("Delete")').click(),
+    ])
+    await page.waitForSelector('.settings-button')
+    check('clearing it says the page will reload, and leaves the bot as it started with no lessons',
+      /This page will reload/.test(warning) && await gamesLearned(page) === 0 && await lessonLinks(page) === 0
+        && Object.keys(await learningRecords(page)).length === 0,
+      warning.slice(0, 200))
     check('the page raised no errors', problems.length === 0, problems.join('; '))
     await context.close()
 

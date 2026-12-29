@@ -36,7 +36,13 @@ tags:
 - ⚙️ **Settings.** Lessons kept, smallest change listed, smallest change stored, decimal places and games per point on the wins chart. Each is a number you type, each is stored, each has "Restore default", and a value outside what it accepts is refused with the reason beside the field.
 - 🔗 The game-over line and the Bots tab each have a button that opens the tab.
 
-![The Learning tab on a phone-width screen](https://github.com/user-attachments/assets/ad74c25e-aa0a-4f79-9d4d-20c0c82b428a)
+📸 The tab after four games, with "smallest change listed" typed as 0.03 so that the lesson is short. On a wide screen:
+
+![The Learning tab on a wide screen: lesson, history and model](https://github.com/user-attachments/assets/ce590e9f-d9eb-47ea-9076-27ea9383bf46)
+
+At a phone's width:
+
+![The Learning tab at a phone's width: lesson, history and model](https://github.com/user-attachments/assets/2c3f7d66-7fa4-4425-94e8-dd0e5abcab34)
 
 ## 🗄️ Storage
 
