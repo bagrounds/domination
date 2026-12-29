@@ -30,6 +30,7 @@ import Domination.Data.AI.Learning (Model, initialModel)
 import Domination.Data.AI.Learning.Episode (Report)
 import Domination.Data.AI.Learning.Journal (Journal, noLessons)
 import Domination.Data.AI.Learning.Preferences (Preferences, defaults)
+import Domination.Data.AI.Learning.Tuning (Tuning, defaultTuning)
 import Domination.Data.AI.Strategy (Strategy(..))
 import Domination.Data.BugForm (prefilledUrl)
 import Domination.Data.Card (Card, CardSpec(..))
@@ -166,15 +167,20 @@ type AppState =
   }
 
 -- | `model`: what the Learning Bot has learned on this device.
+-- | `tuning`: how it plays and learns.
 -- | `confirmingReset`: a reset waiting for its second tap.
 -- | `lastGame`: what became of the last game this page saw the bot finish.
 -- | `journal`: the lessons kept, and `notKept`: why none are, when the game
 -- | database can't be used.
 -- | `opened`: the lesson the Learning tab shows, when it isn't the latest.
 -- | `sort` and `filter`: how the tab lists the model's weights.
--- | `refused`: what was last typed into a setting and why it wasn't taken.
+-- | `refused` and `tuningRefused`: what was last typed into a setting or a
+-- | parameter of the tuning, and why it wasn't taken.
+-- | `transfer`: the text pasted to be imported, and what came of the last
+-- | copy or import.
 type Learning =
   { model :: Model
+  , tuning :: Tuning
   , confirmingReset :: Boolean
   , lastGame :: Maybe Report
   , preferences :: Preferences
@@ -184,9 +190,13 @@ type Learning =
   , sort :: ModelSort
   , filter :: String
   , refused :: Map String Refusal
+  , tuningRefused :: Map String Refusal
+  , transfer :: { pasted :: String, told :: TransferOutcome }
   }
 
 type Refusal = { text :: String, reason :: String }
+
+data TransferOutcome = NothingYet | Copied | Imported | ImportRefused String
 
 data ModelSort = BySize | ByDrift | ByName
 
@@ -195,6 +205,7 @@ derive instance eqModelSort :: Eq ModelSort
 knowing :: Model -> Learning
 knowing model =
   { model
+  , tuning: defaultTuning
   , confirmingReset: false
   , lastGame: Nothing
   , preferences: defaults
@@ -204,6 +215,8 @@ knowing model =
   , sort: BySize
   , filter: ""
   , refused: Map.empty
+  , tuningRefused: Map.empty
+  , transfer: { pasted: "", told: NothingYet }
   }
 
 _card :: Lens' CardSpec Card

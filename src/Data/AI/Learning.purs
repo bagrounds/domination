@@ -2,8 +2,7 @@
 -- | over the plays it could make, and one small policy-gradient step per
 -- | finished game. Nothing here knows about the browser or the UI.
 module Domination.Data.AI.Learning
-  ( Constant
-  , Decision
+  ( Decision
   , Experience
   , Lesson
   , Model
@@ -13,7 +12,6 @@ module Domination.Data.AI.Learning
   , Verdict
   , averageReward
   , blankModel
-  , constants
   , decide
   , decideWith
   , decisionCount
@@ -25,16 +23,15 @@ module Domination.Data.AI.Learning
   , reward
   , rewardDeviation
   , schema
+  , smallestDeviation
   , startingFrom
   , study
   , verdictFor
-  , weightLimit
   , weights
   ) where
 
 import Prelude
 
-import Data.Argonaut.Core (Json)
 import Data.Argonaut.Decode.Class (class DecodeJson, decodeJson)
 import Data.Argonaut.Decode.Error (JsonDecodeError(..))
 import Data.Argonaut.Encode.Class (class EncodeJson, encodeJson)
@@ -46,14 +43,15 @@ import Data.Foldable (fold, maximum, sum)
 import Data.Generic.Rep (class Generic)
 import Data.Int (toNumber)
 import Data.Lens.Getter (view)
-import Data.Maybe (Maybe, fromMaybe)
-import Data.Number (abs, exp)
+import Data.Maybe (Maybe, fromMaybe, maybe)
+import Data.Number (abs, exp, isFinite)
 import Data.Show.Generic (genericShow)
 import Data.Traversable (scanl)
 import Data.Tuple (Tuple(..))
 import Domination.Capability.Random (class Random, randomIntBetween)
 import Domination.Data.AI.Learning.Pretrained as Pretrained
-import Domination.Data.AI.Learning.Vector (Vector, clampedTo, dot, minus, scale, shortenedTo, toEntries)
+import Domination.Data.AI.Learning.Tuning (Tuning, advantageLimit, averagingRate, defaultTuning, learningRate, outcomeShare, scoreScale, stepLimit, temperature, weightLimit)
+import Domination.Data.AI.Learning.Vector (Vector, clampedTo, dot, largest, minus, scale, shortenedTo, toEntries)
 import Domination.Data.Game (Game)
 import Domination.Data.Player as Player
 import Domination.Data.Points as Points
@@ -85,27 +83,39 @@ instance encodeJsonModel :: EncodeJson Model where
     , gamesLearned: model.gamesLearned
     }
 
+-- | The schema is read before anything else, since what follows it means
+-- | something only under this version's own.
 instance decodeJsonModel :: DecodeJson Model where
-  decodeJson json = decodeJson json >>= fromSaved json
+  decodeJson json = decodeJson json >>= \(saved :: { schema :: Int }) ->
+    if saved.schema == schema
+    then decodeJson json >>= fromSaved
+    else Left $ Named
+      ("It was saved under schema " <> show saved.schema <> "; this version reads schema " <> show schema <> ".")
+      (UnexpectedValue json)
 
 type SavedModel =
-  { schema :: Int
-  , weights :: Vector
+  { weights :: Vector
   , averageReward :: Number
   , rewardDeviation :: Number
   , gamesLearned :: Int
   }
 
-fromSaved :: Json -> SavedModel -> Either JsonDecodeError Model
-fromSaved json saved =
-  if saved.schema == schema
-  then Right $ Model
-    { weights: clampedTo weightLimit saved.weights
-    , averageReward: clamp (-one) one saved.averageReward
-    , rewardDeviation: clamp zero 2.0 saved.rewardDeviation
-    , gamesLearned: max zero saved.gamesLearned
-    }
-  else Left $ Named ("learning model schema " <> show schema) $ UnexpectedValue json
+-- | The weights are kept as they were saved, whatever limit they were
+-- | learned under.
+fromSaved :: SavedModel -> Either JsonDecodeError Model
+fromSaved saved = finiteWeights saved.weights <#> \finite -> Model
+  { weights: finite
+  , averageReward: clamp (-one) one saved.averageReward
+  , rewardDeviation: clamp zero 2.0 saved.rewardDeviation
+  , gamesLearned: max zero saved.gamesLearned
+  }
+
+finiteWeights :: Vector -> Either JsonDecodeError Vector
+finiteWeights saved = maybe (Right saved) refused
+  $ find (\(Tuple _ weight) -> not $ isFinite weight) $ toEntries saved
+  where
+    refused (Tuple name weight) = Left $ AtKey "weights" $ AtKey name
+      $ Named "It must be a finite number." $ UnexpectedValue $ encodeJson weight
 
 -- | What a device's Learning Bot starts from, and returns to when reset:
 -- | weights from practice games, and no games of its own yet.
@@ -119,7 +129,7 @@ blankModel = startingFrom mempty
 -- | A model that has these weights and has yet to learn from a game.
 startingFrom :: Vector -> Model
 startingFrom startingWeights = Model
-  { weights: clampedTo weightLimit startingWeights
+  { weights: clampedTo (weightLimit defaultTuning) startingWeights
   , averageReward: zero
   , rewardDeviation: zero
   , gamesLearned: zero
@@ -138,40 +148,28 @@ rewardDeviation (Model model) = model.rewardDeviation
 gamesLearned :: Model -> Int
 gamesLearned (Model model) = model.gamesLearned
 
-temperature :: Number
-temperature = 1.0
-
-learningRate :: Number
-learningRate = 6.0
-
--- | How fast the model forgets how its older games went.
-averagingRate :: Number
-averagingRate = 0.1
-
--- | No one game moves the weights more than this many typical games.
-advantageLimit :: Number
-advantageLimit = 1.5
-
+-- | The least a model's games are taken to vary by, so a run of identical
+-- | games can't make the next one count without limit.
 smallestDeviation :: Number
 smallestDeviation = 0.001
 
--- | No one game moves any weight further than this.
-stepLimit :: Number
-stepLimit = 1.0
-
--- | Keeps any one feature from deciding every play for good.
-weightLimit :: Number
-weightLimit = 8.0
+-- | Numbers are held within this of zero before they are multiplied, so that
+-- | no tuning, however extreme, makes a product infinite. Everyday numbers
+-- | are nowhere near it.
+largestFactor :: Number
+largestFactor = 1.0e300
 
 type Option a = { option :: a, features :: Vector }
 
 -- | The policy: how likely the model is to pick each option, in order.
-likelihoods :: Model -> NonEmptyArray Vector -> NonEmptyArray Number
-likelihoods model options = (_ / sum preferences) <$> preferences
+likelihoods :: Tuning -> Model -> NonEmptyArray Vector -> NonEmptyArray Number
+likelihoods tuning model options = (_ / sum preferences) <$> preferences
   where
-    scores = dot (weights model) <$> options
+    scoring = shortenedTo largestFactor $ weights model
+    shrunkBy = max one $ largest (weights model) / largestFactor
+    scores = dot scoring <$> options
     best = fromMaybe zero $ maximum scores
-    preferences = (\score -> exp $ (score - best) / temperature) <$> scores
+    preferences = (\score -> exp $ (score - best) * shrunkBy / temperature tuning) <$> scores
 
 -- | What a game's decisions say about the weights: for each decision, the
 -- | features of the play made less those of the average play the policy
@@ -203,8 +201,8 @@ averageDirection (Experience { direction, decisions }) =
 type Decision a = { chosen :: a, experience :: Experience }
 
 -- | Samples one option from the policy. A lone option teaches nothing.
-decide :: forall m a. Random m => Model -> NonEmptyArray (Option a) -> m (Decision a)
-decide model options = decideWith model options <<< unitInterval
+decide :: forall m a. Random m => Tuning -> Model -> NonEmptyArray (Option a) -> m (Decision a)
+decide tuning model options = decideWith tuning model options <<< unitInterval
   <$> randomIntBetween zero (drawResolution - one)
 
 drawResolution :: Int
@@ -214,8 +212,8 @@ unitInterval :: Int -> Number
 unitInterval n = (toNumber n + 0.5) / toNumber drawResolution
 
 -- | The option the policy picks for a draw from the unit interval.
-decideWith :: forall a. Model -> NonEmptyArray (Option a) -> Number -> Decision a
-decideWith model options draw =
+decideWith :: forall a. Tuning -> Model -> NonEmptyArray (Option a) -> Number -> Decision a
+decideWith tuning model options draw =
   { chosen: chosen.option
   , experience:
       if NEA.length options > one
@@ -224,7 +222,7 @@ decideWith model options draw =
   }
   where
     features = _.features <$> options
-    chances = likelihoods model features
+    chances = likelihoods tuning model features
     chosen = fromMaybe (NEA.head options) $ NEA.index options $ drawnIndex draw chances
     expected = fold $ NEA.zipWith scale chances features
 
@@ -265,20 +263,17 @@ outcomeFor seat = case _ of
   Tie winners | seat `elem` winners -> Tied
   _ -> Lost
 
--- | Between -1 and 1. Half is the outcome itself; the other half is the
--- | seat's own score, so that a bot still losing every game learns from
--- | the games it scored more in.
-reward :: Verdict -> Number
-reward { outcome, score } = (outcomeValue + tanh (toNumber score / scoreScale)) / 2.0
+-- | Between -1 and 1. The tuning's share of it is the outcome itself; the
+-- | rest is the seat's own score, so that a bot still losing every game
+-- | learns from the games it scored more in.
+reward :: Tuning -> Verdict -> Number
+reward tuning { outcome, score } =
+  outcomeShare tuning * outcomeValue + (one - outcomeShare tuning) * tanh (toNumber score / scoreScale tuning)
   where
     outcomeValue = case outcome of
       Won -> one
       Tied -> zero
       Lost -> -one
-
--- | A score this high earns about three quarters of the score's half.
-scoreScale :: Number
-scoreScale = 30.0
 
 tanh :: Number -> Number
 tanh x = one - 2.0 / (exp (2.0 * x) + one)
@@ -286,10 +281,11 @@ tanh x = one - 2.0 / (exp (2.0 * x) + one)
 type Lesson = { verdict :: Verdict, experience :: Experience }
 
 -- | The working of one update. `wanted` and `used` differ where a limit
--- | held the lesson back. `pinned` names the weights the lesson left at
+-- | held the lesson back. `tuning` is what it was learned under. `pinned` names the weights the lesson left at
 -- | the weight limit. `model` is the model after the lesson.
 type Study =
-  { verdict :: Verdict
+  { tuning :: Tuning
+  , verdict :: Verdict
   , decisions :: Int
   , reward :: Number
   , expected :: Number
@@ -305,67 +301,46 @@ type Study =
 -- | worse. How much better is measured against how much its games vary, so
 -- | a bot that loses every game still learns from losing by less. The first
 -- | game only tells the model what to expect.
-study :: Lesson -> Model -> Study
-study { verdict, experience } (Model model) =
-  { verdict
+study :: Tuning -> Lesson -> Model -> Study
+study tuning { verdict, experience } (Model model) =
+  { tuning
+  , verdict
   , decisions: decisionCount experience
   , reward: earned
   , expected: model.averageReward
   , typicalSurprise: deviation
   , advantage: { wanted: wantedAdvantage, used: advantage }
   , step: { wanted: wantedStep, used: step }
-  , pinned: pinnedIn learned
+  , pinned: pinnedAt (weightLimit tuning) learned
   , model: Model
       { weights: learned
-      , averageReward: model.averageReward + rateAfter model.gamesLearned * surprise
+      , averageReward: model.averageReward + averagingAfter model.gamesLearned * surprise
       , rewardDeviation: deviation
       , gamesLearned: model.gamesLearned + one
       }
   }
   where
-    earned = reward verdict
+    averagingAfter = rateAfter $ averagingRate tuning
+    earned = reward tuning verdict
     surprise = earned - model.averageReward
     deviation = model.rewardDeviation
-      + rateAfter (model.gamesLearned - one) * (abs surprise - model.rewardDeviation)
+      + averagingAfter (model.gamesLearned - one) * (abs surprise - model.rewardDeviation)
     wantedAdvantage =
       if model.gamesLearned == zero
       then zero
       else surprise / max smallestDeviation deviation
-    advantage = clamp (-advantageLimit) advantageLimit wantedAdvantage
-    wantedStep = scale (learningRate * advantage) $ averageDirection experience
-    step = shortenedTo stepLimit wantedStep
-    learned = clampedTo weightLimit $ model.weights <> step
+    advantage = clamp (-advantageLimit tuning) (advantageLimit tuning) wantedAdvantage
+    wantedStep = scale (clamp (-largestFactor) largestFactor $ learningRate tuning * advantage) $ averageDirection experience
+    step = shortenedTo (stepLimit tuning) wantedStep
+    learned = clampedTo (weightLimit tuning) $ model.weights <> step
 
 -- | What a lesson makes of a model: the lesson's working, less the working.
-learn :: Lesson -> Model -> Model
-learn lesson = _.model <<< study lesson
+learn :: Tuning -> Lesson -> Model -> Model
+learn tuning lesson = _.model <<< study tuning lesson
 
-pinnedIn :: Vector -> Array String
-pinnedIn = toEntries >>> filter (\(Tuple _ weight) -> abs weight >= weightLimit) >>> map \(Tuple name _) -> name
-
-type Constant = { name :: String, value :: Number, explanation :: String }
-
--- | The numbers that govern how the bot plays and learns, for showing.
-constants :: Array Constant
-constants =
-  [ { name: "temperature", value: temperature
-    , explanation: "How random its play is: lower picks the best-scoring play more often." }
-  , { name: "learningRate", value: learningRate
-    , explanation: "How far one game moves the weights." }
-  , { name: "averagingRate", value: averagingRate
-    , explanation: "How quickly it forgets how older games went: 0.1 is roughly the last ten games." }
-  , { name: "advantageLimit", value: advantageLimit
-    , explanation: "The most any one game counts, in typical games better or worse than expected." }
-  , { name: "smallestDeviation", value: smallestDeviation
-    , explanation: "The least its games are taken to vary by, so a run of identical games can't make the next one count without limit." }
-  , { name: "stepLimit", value: stepLimit
-    , explanation: "The furthest one game moves any one weight." }
-  , { name: "weightLimit", value: weightLimit
-    , explanation: "The furthest any weight gets from zero, so no one feature decides every play for good." }
-  , { name: "scoreScale", value: scoreScale
-    , explanation: "The score that earns about three quarters of the score's half of the reward." }
-  ]
+pinnedAt :: Number -> Vector -> Array String
+pinnedAt limit = toEntries >>> filter (\(Tuple _ weight) -> abs weight >= limit) >>> map \(Tuple name _) -> name
 
 -- | A plain average over the first games, then one that forgets.
-rateAfter :: Int -> Number
-rateAfter games = max averagingRate $ one / toNumber (max one $ games + one)
+rateAfter :: Number -> Int -> Number
+rateAfter averaging games = max averaging $ one / toNumber (max one $ games + one)

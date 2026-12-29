@@ -13,7 +13,7 @@ module Main where
 import Prelude
 
 import AppAction (AppAction(..))
-import AppState (AppState, CardSpecSelection, MailboxSession, SettingsTab(..), _settingsTab, _botDelay, _mailbox, _mailboxUrl, defaultMailboxUrl, _chatNumber, _connectedClients, _connectionCount, _debugReport, _dominationConfig, _id, _inviteBaseUrl, _kingdom, _longGame, _maybeAudioContext, _maybeBroadcaster, _message, _relayReachable, _messages, _renameProposals, _serverUrl, _showMenu, _username, _usernames, addBot, arrived, clampBotDelay, defaultKingdom, defaultServerUrl, knowing, newApp, normalizeRoster, removeBot, setPlayerCount, setPlayerIndex, upgradeSelection)
+import AppState (AppState, CardSpecSelection, MailboxSession, SettingsTab(..), TransferOutcome(..), _settingsTab, _botDelay, _mailbox, _mailboxUrl, defaultMailboxUrl, _chatNumber, _connectedClients, _connectionCount, _debugReport, _dominationConfig, _id, _inviteBaseUrl, _kingdom, _longGame, _maybeAudioContext, _maybeBroadcaster, _message, _relayReachable, _messages, _renameProposals, _serverUrl, _showMenu, _username, _usernames, addBot, arrived, clampBotDelay, defaultKingdom, defaultServerUrl, knowing, newApp, normalizeRoster, removeBot, setPlayerCount, setPlayerIndex, upgradeSelection)
 import DebugLog as DebugLog
 import Audio.WebAudio.Types (AudioContext)
 import Control.Monad.State (class MonadState)
@@ -76,9 +76,11 @@ import Domination.UI.Chat as Chat
 import Domination.UI.Css as Css
 import Domination.UI.DomSlot (Area(..), DomSlot(..))
 import Domination.Data.AI.Learning (gamesLearned, initialModel, study)
-import Domination.Data.AI.Learning.Archive (lessonKey, lessonRecord, modelRecord, restore, settingsRecord)
+import Domination.Data.AI.Learning.Archive (lessonKey, lessonRecord, modelRecord, restore, settingsRecord, tuningChanges)
 import Domination.Data.AI.Learning.Journal (entries, entry, lessonNumbered, nextSerial, record, serialOf, shorten) as Journal
 import Domination.Data.AI.Learning.Preferences (lessonsKept, settings, smallestStored)
+import Domination.Data.AI.Learning.Transfer (exported, imported)
+import Domination.Data.AI.Learning.Tuning (defaultTuning, parameters, typed)
 import Domination.Data.LearningRecord (noChanges)
 import Domination.Data.AI.Learning.Episode (Report(..), describe)
 import Domination.Data.AI.Learning.Checkpoint (Checkpoint(..))
@@ -514,6 +516,7 @@ handleAction audioContext = case _ of
     unless (Array.null kept.outdated)
       $ writeLearning noChanges { deletes = kept.outdated } >>= reportSaveFailure
     useLearningModel $ fromMaybe initialModel kept.model
+    useLearningTuning kept.tuning
 
     log "Initialize: load game..."
     restored <- restoreGame CurrentGame
@@ -647,13 +650,13 @@ handleAction audioContext = case _ of
   CancelLearningReset -> H.modify_ _ { learning { confirmingReset = false } }
 
   ResetLearning -> do
-    forgotten <- H.gets $ Journal.entries <<< _.learning.journal
+    { journal, tuning } <- H.gets _.learning
     H.modify_ \st -> st
       { learning = (knowing initialModel)
-          { preferences = st.learning.preferences, notKept = st.learning.notKept }
+          { tuning = tuning, preferences = st.learning.preferences, notKept = st.learning.notKept }
       }
-    queryGame $ ForgetLearning initialModel
-    writeLearning { puts: [ modelRecord initialModel ], deletes: lessonKey <<< Journal.serialOf <$> forgotten }
+    queryGame $ ForgetLearning { model: initialModel, tuning }
+    writeLearning { puts: [ modelRecord initialModel ], deletes: lessonKey <<< Journal.serialOf <$> Journal.entries journal }
       >>= reportSaveFailure
 
   ShowLearning -> showLearning
@@ -681,8 +684,46 @@ handleAction audioContext = case _ of
           writeLearning { puts: [ settingsRecord preferences ], deletes: lessonKey <$> shortened.dropped }
             >>= reportSaveFailure
 
+  TypeTuning name text -> do
+    { tuning, tuningRefused } <- H.gets _.learning
+    for_ (Array.find ((_ == name) <<< _.name) parameters) \parameter ->
+      case typed parameter text tuning of
+        Left reason -> H.modify_ _ { learning { tuningRefused = Map.insert name { text, reason } tuningRefused } }
+        Right changed -> do
+          H.modify_ _ { learning { tuningRefused = Map.delete name tuningRefused } }
+          keepTuning changed
+
+  RestoreDefaultTuning -> do
+    H.modify_ _ { learning { tuningRefused = Map.empty } }
+    keepTuning defaultTuning
+
+  CopyLearning -> do
+    { model, tuning } <- H.gets _.learning
+    liftEffect $ FFI.copyToClipboard $ exported { model, tuning }
+    H.modify_ _ { learning { transfer { told = Copied } } }
+
+  WritePastedLearning pasted -> H.modify_ _ { learning { transfer = { pasted, told: NothingYet } } }
+
+  ImportLearning -> do
+    { pasted } <- H.gets _.learning.transfer
+    case imported pasted of
+      Left reason -> H.modify_ _ { learning { transfer { told = ImportRefused reason } } }
+      Right { model, tuning } -> do
+        H.modify_ _
+          { learning
+            { model = model
+            , tuning = tuning
+            , confirmingReset = false
+            , tuningRefused = Map.empty
+            , transfer = { pasted: "", told: Imported }
+            }
+          }
+        queryGame $ ForgetLearning { model, tuning }
+        let changes = tuningChanges tuning
+        writeLearning changes { puts = [ modelRecord model ] <> changes.puts } >>= reportSaveFailure
+
   SwitchSettingsTab tab -> do
-    H.modify_ $ (_settingsTab .~ tab) >>> _ { learning { confirmingReset = false } }
+    H.modify_ $ (_settingsTab .~ tab) >>> _ { learning { confirmingReset = false, transfer { told = NothingYet } } }
     void refreshDebugReport
     when (tab == StorageTab) refreshStorage
 
@@ -856,10 +897,10 @@ handleAction audioContext = case _ of
     Undo { i } -> undo i
     GameEvent.ProblemOccurred problem -> reportProblem problem
     GameLearned lesson -> do
-      { model: before, preferences, journal } <- H.gets _.learning
+      { model: before, tuning, preferences, journal } <- H.gets _.learning
       Aff.Milliseconds learnedAt <- wallClock
       let
-        studied = study lesson before
+        studied = study tuning lesson before
         kept = Journal.entry (smallestStored preferences) { serial: Journal.nextSerial journal, learnedAt } before studied
         recorded = Journal.record (lessonsKept preferences) kept journal
         stillKept = isJust $ Journal.lessonNumbered (Journal.serialOf kept) recorded.journal
@@ -1079,6 +1120,12 @@ handleAction audioContext = case _ of
     useLearningModel model = do
       H.modify_ _ { learning { model = model } }
       queryGame $ UseLearningModel model
+    useLearningTuning tuning = do
+      H.modify_ _ { learning { tuning = tuning } }
+      queryGame $ UseLearningTuning tuning
+    keepTuning tuning = do
+      useLearningTuning tuning
+      writeLearning (tuningChanges tuning) >>= reportSaveFailure
     -- Taken up once the Learning Bot is seated at the restored game.
     resumeLearning = do
       room <- H.gets _.room

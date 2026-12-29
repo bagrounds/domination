@@ -19,6 +19,7 @@ import Domination.Data.AI (Bot)
 import Domination.Data.AI.Learning (Experience, Model, initialModel)
 import Domination.Data.AI.Learning.Checkpoint (Checkpoint(..))
 import Domination.Data.AI.Learning.Episode (Episode(..), Report)
+import Domination.Data.AI.Learning.Tuning (Tuning, defaultTuning)
 import Domination.Data.AI.Strategy (Strategy)
 import Domination.Data.Game (Game)
 import Domination.Data.Game as Game
@@ -48,11 +49,12 @@ type PendingBotPlay =
   , experience :: Experience
   }
 
--- | The model the Learning Bot plays with, what this page has followed of
+-- | The model and tuning the Learning Bot plays with, what this page has followed of
 -- | its current game, what became of the game now over, when this page saw
 -- | it end, and what the room keeps of the game followed.
 type Learner =
   { model :: Model
+  , tuning :: Tuning
   , episode :: Episode
   , report :: Maybe Report
   , saved :: Checkpoint
@@ -72,7 +74,7 @@ mkComponentState botConfig active =
   , botConfig
   , pendingBotPlay: Nothing
   , botTimer: Nothing
-  , learner: { model: initialModel, episode: NothingSeen, report: Nothing, saved: Idle }
+  , learner: { model: initialModel, tuning: defaultTuning, episode: NothingSeen, report: Nothing, saved: Idle }
   }
 
 isPendingFor :: ActiveState -> PendingBotPlay -> Boolean

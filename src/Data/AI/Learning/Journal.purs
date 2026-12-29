@@ -29,12 +29,13 @@ import Data.Argonaut.Encode.Class (class EncodeJson, encodeJson)
 import Data.Array (drop, filter, find, head, length, nub, null, partition, reverse, sortWith, take)
 import Data.Either (Either(..))
 import Data.Foldable (maximum)
-import Data.Maybe (Maybe, maybe)
+import Data.Maybe (Maybe(..), fromMaybe, maybe)
 import Data.Newtype (class Newtype, unwrap)
 import Data.Number (abs)
 import Data.Traversable (traverse)
 import Domination.Data.AI.Learning (Model, Outcome(..), Study, gamesLearned, schema, weights)
 import Domination.Data.AI.Learning.Preferences (ChartBlock, JournalLength, Threshold, blockSize, lessonCount, reaches)
+import Domination.Data.AI.Learning.Tuning (Tuning, defaultTuning)
 import Domination.Data.AI.Learning.Vector (component, dimensions)
 
 -- | One weight a lesson moved.
@@ -46,7 +47,8 @@ changeSize { before, after } = abs $ after - before
 -- | A lesson as it is kept. `serial` orders lessons on this device.
 -- | `game` is how many games the model had learned once it had this one.
 -- | `moved` counts every weight the lesson moved; `changes` holds those
--- | large enough to store, largest first.
+-- | large enough to store, largest first. `tuning` is what the lesson was
+-- | learned under.
 newtype Entry = Entry
   { serial :: Int
   , learnedAt :: Number
@@ -62,12 +64,14 @@ newtype Entry = Entry
   , moved :: Int
   , changes :: Array Change
   , pinned :: Array String
+  , tuning :: Tuning
   }
 
 derive instance newtypeEntry :: Newtype Entry _
 derive newtype instance eqEntry :: Eq Entry
 derive newtype instance showEntry :: Show Entry
 
+-- | Lessons kept before there was tuning don't name theirs.
 type SavedEntry =
   { schema :: Int
   , serial :: Int
@@ -84,6 +88,7 @@ type SavedEntry =
   , moved :: Int
   , changes :: Array Change
   , pinned :: Array String
+  , tuning :: Maybe Tuning
   }
 
 -- | A lesson's changes name the model's features, so a lesson is read back
@@ -107,6 +112,7 @@ instance encodeJsonEntry :: EncodeJson Entry where
         , moved: kept.moved
         , changes: kept.changes
         , pinned: kept.pinned
+        , tuning: Just kept.tuning
         }
 
 instance decodeJsonEntry :: DecodeJson Entry where
@@ -127,6 +133,7 @@ instance decodeJsonEntry :: DecodeJson Entry where
       , moved: saved.moved
       , changes: saved.changes
       , pinned: saved.pinned
+      , tuning: fromMaybe defaultTuning saved.tuning
       }
     else Left $ Named ("lesson schema " <> show schema) $ UnexpectedValue json
 
@@ -151,6 +158,7 @@ entry stored { serial, learnedAt } before study = Entry
   , moved: length moves
   , changes: filter (reaches stored <<< changeSize) moves
   , pinned: study.pinned
+  , tuning: study.tuning
   }
   where
     moves = sortWith (negate <<< changeSize)
