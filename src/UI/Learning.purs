@@ -44,11 +44,10 @@ render learning = HH.div
   <> maybe [ renderNoLesson ] (pure <<< renderLesson learning) shown
   <> [ renderJournal learning (serialOf <$> shown)
      , renderModel learning
-     , renderConstants places
+     , renderConstants
      , renderSettings learning
      ]
   where
-    places = decimalPlaces learning.preferences
     shown = (learning.opened >>= flip lessonNumbered learning.journal) <|> latest learning.journal
 
 renderNotKept :: forall w i. String -> HTML w i
@@ -315,8 +314,8 @@ renderModel { model, preferences, sort, filter: text } = HH.section
       ]
       [ HH.text name ]
 
-renderConstants :: forall w i. DecimalPlaces -> HTML w i
-renderConstants _ = HH.section
+renderConstants :: forall w i. HTML w i
+renderConstants = HH.section
   [ classed "learning-constants" ]
   [ HH.h3_ [ HH.text "How it plays and learns" ]
   , HH.dl_ $ constants >>= \constant ->
