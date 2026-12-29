@@ -102,6 +102,7 @@ locatorGen ctx = oneOf $ NEA.cons'
   , (\s -> Registration { scope: s, script: s <> "sw.js" }) <$> oneOf (NEA.cons' (pure scope) [ ("https://other.example/" <> _) <$> strangeNameGen ])
   , OriginFile <$> strangeNameGen
   , Cookie <$> strangeNameGen
+  , pure LearningData
   ]
 
 -- | Entries as a browser lists them: each locator at most once.

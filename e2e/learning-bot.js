@@ -382,10 +382,7 @@ const main = async () => {
     const beforeLast = await savedModel(page)
     await playGame(page)
     const versed = await savedModel(page)
-    const lastChanges = await listedChanges(page)
-    check('a lesson that stores every change lists every weight that moved',
-      lastChanges.length > 0 && JSON.stringify(lastChanges) === JSON.stringify(weightChanges(beforeLast, versed, 0)),
-      `${lastChanges.length} listed, ${weightChanges(beforeLast, versed, 0).length} differ`)
+
     check('games with action cards are learned too', versed.gamesLearned === 4)
     for (const decision of ['play', 'buy', 'endActions', 'move', 'choose']) {
       const changed = changedWeights(decision, impartialBot, versed)
@@ -404,6 +401,10 @@ const main = async () => {
     })
     check('the game-over report is on screen, under the standings', placement.onScreen, placement.detail)
     await page.screenshot({ path: 'runs/learning-bot-game-over.png' })
+    const lastChanges = await listedChanges(page)
+    check('a lesson that stores every change lists every weight that moved',
+      lastChanges.length > 0 && JSON.stringify(lastChanges) === JSON.stringify(weightChanges(beforeLast, versed, 0)),
+      `${lastChanges.length} listed, ${weightChanges(beforeLast, versed, 0).length} differ`)
     await openSettings(page, 'Bots')
     await page.waitForTimeout(500)
     await page.screenshot({ path: 'runs/learning-bot-settings.png' })

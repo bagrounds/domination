@@ -239,8 +239,8 @@ describeDeviceKey = case _ of
     , consequence: "Bots return to their default speed."
     }
   LearningModel ->
-    { label: "Learning Bot"
-    , consequence: "The Learning Bot forgets what it learned and starts over."
+    { label: "Learning Bot's model, from before it moved to the game database"
+    , consequence: "A model that hasn't moved to the game database yet is forgotten, and the Learning Bot starts over."
     }
   ServerUrl ->
     { label: "Relay server"

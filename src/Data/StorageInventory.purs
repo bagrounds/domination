@@ -70,9 +70,12 @@ data WebStorage = Local | Session
 
 -- | Exactly what an area needs to find an entry again and delete it.
 -- | `DatabaseRecord` is one record of the game database, by its key.
+-- | `LearningData` is everything the Learning Bot keeps there: its model,
+-- | its lesson history and the Learning tab's settings.
 data Locator
   = WebStorageKey WebStorage String
   | DatabaseRecord String
+  | LearningData
   | Database { name :: String, version :: Int }
   | Cache String
   | Registration { scope :: String, script :: String }
@@ -102,6 +105,7 @@ data Owner
   = Known StorageKey
   | RoomData RoomCode String
   | EveryRoom
+  | LearningBot
   | AppShell Freshness
   | Unrecognized
 
@@ -221,6 +225,7 @@ areaOf = case _ of
   WebStorageKey Local _ -> LocalStorage
   WebStorageKey Session _ -> SessionStorage
   DatabaseRecord _ -> GameDatabase
+  LearningData -> GameDatabase
   Database _ -> IndexedDb
   Cache _ -> CacheStorage
   Registration _ -> ServiceWorkers
@@ -250,6 +255,7 @@ classify :: Context -> Locator -> Owner
 classify context = case _ of
   WebStorageKey Local name -> maybe (roomData name) Known $ parseKey name
   DatabaseRecord name -> maybe (roomData name) Known $ parseKey name
+  LearningData -> LearningBot
   Database { name } | name == databaseName -> EveryRoom
   Cache name | isVersionName name -> AppShell $ if name == context.version then Current else Stale
   Registration { scope } | scope == context.scope -> AppShell Current
@@ -283,6 +289,7 @@ groupOf context { locator, owner } = case owner of
   Known (OnDevice ConsoleLog) -> Diagnostics
   Known (OnDevice SyncJournal) -> Diagnostics
   Known (OnDevice _) -> Preferences
+  LearningBot -> Preferences
   AppShell _ -> AppFiles
   EveryRoom -> OtherArea $ areaOf locator
   Unrecognized -> case areaOf locator of
@@ -347,11 +354,13 @@ isBulkRemovable :: Item -> Boolean
 isBulkRemovable i = isDeletable i && case i.owner of
   Known _ -> true
   RoomData _ _ -> true
+  LearningBot -> true
   _ -> false
 
 isKnown :: Owner -> Boolean
 isKnown = case _ of
   Known _ -> true
+  LearningBot -> true
   _ -> false
 
 isAppShell :: Owner -> Boolean
@@ -362,14 +371,16 @@ isAppShell = case _ of
 removalPlan :: Context -> Array Item -> Selection -> Plan
 removalPlan context items selection =
   { items: chosen
-  , advancesGeneration: wholeDatabase || not (null heldKeys)
-  , reloadsThisPage: wholeDatabase || selection == ReinstallAppFiles || any (heldHere context) heldKeys
+  , advancesGeneration: wholeDatabase || learning || not (null heldKeys)
+  , reloadsThisPage: wholeDatabase || learning || selection == ReinstallAppFiles || any (heldHere context) heldKeys
   , touchesRoomSync: wholeDatabase || any (isRoomSync context) chosen
   }
   where
     chosen = filter (selects context selection) items
     heldKeys = Array.mapMaybe heldKey chosen
     wholeDatabase = any ((_ == EveryRoom) <<< _.owner) chosen
+    -- Every page holds the Learning Bot's model in memory.
+    learning = any ((_ == LearningBot) <<< _.owner) chosen
 
 selects :: Context -> Selection -> Item -> Boolean
 selects context = case _ of
@@ -416,6 +427,7 @@ locatorName :: Locator -> String
 locatorName = case _ of
   WebStorageKey _ name -> name
   DatabaseRecord name -> name
+  LearningData -> "learning"
   Database { name, version } -> name <> " (version " <> show version <> ")"
   Cache name -> name
   Registration { scope } -> scope
@@ -427,7 +439,11 @@ describeItem { locator, owner } = case owner of
   Known key -> whereKept $ describe key
   EveryRoom ->
     { label: "Game database"
-    , consequence: "Every room saved in this browser is gone: its game, undo history and chat."
+    , consequence: "Every room saved in this browser is gone: its game, undo history and chat. The Learning Bot forgets what it learned."
+    }
+  LearningBot ->
+    { label: "Learning Bot: model, lesson history and Learning tab settings"
+    , consequence: "The Learning Bot forgets what it learned and starts over; its lesson history is gone and the Learning tab's settings return to their defaults."
     }
   RoomData _ name ->
     { label: name

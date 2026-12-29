@@ -22,6 +22,8 @@ import Domination.Data.AI.Learning.Glossary (label, labelled)
 import Domination.Data.AI.Learning.Journal (Entry, Journal, changeSize, entries, entry, latest, nextSerial, noLessons, record, rewards, serialOf, shorten, split, winBlocks)
 import Domination.Data.AI.Learning.Preferences (Preferences, blockSize, defaults, gamesPerPoint, lessonCount, lessonsKept, reaches, restored, settings, smallestListed, smallestStored)
 import Domination.Data.AI.Learning.Pretrained as Pretrained
+import Domination.Data.Room (Room(..))
+import Domination.Data.StorageInventory (Group(..), Locator(..), Owner(..), Selection(..), classify, describeItem, groupOf, inventory, isDeletable, item, removalPlan)
 import Domination.Data.AI.Learning.Vector (Vector, clampedTo, component, dimensions, fromEntries, largest, toEntries)
 import Domination.UI.Learning (weightRows)
 import Effect (Effect)
@@ -34,7 +36,7 @@ import Util (readJson, writeJson)
 type EffectTest = { name :: String, test :: Effect Result }
 
 learning_tab_tests :: Array EffectTest
-learning_tab_tests = study_tests <> journal_tests <> setting_tests <> glossary_tests <> archive_tests <> model_view_tests
+learning_tab_tests = study_tests <> journal_tests <> setting_tests <> glossary_tests <> archive_tests <> model_view_tests <> storage_panel_tests
 
 -- ── Generators ──
 
@@ -439,3 +441,27 @@ model_view_tests =
   ]
   where
     bySize = weightRows BySize "" initialModel
+
+-- ── The Storage tab ──
+
+storage_panel_tests :: Array EffectTest
+storage_panel_tests =
+  [ { name: "Storage tab: the learning data is one entry, the Learning Bot's, among the preferences, with its size"
+    , test: pure $ all_success
+        [ assertEquals (classify context LearningData) LearningBot
+        , assertEquals (groupOf context learning) Preferences
+        , assertEquals (isDeletable learning) true
+        , assertEquals ((_.size <$> _) <<< _.items <$> inventory context [ { locator: LearningData, size: Just 6012 } ]) [ [ Just 6012 ] ]
+        , String.contains (String.Pattern "Learning Bot") (describeItem learning).label <?> (describeItem learning).label
+        ]
+    }
+  , { name: "Storage tab: clearing the learning data, alone or with everything, reloads every page that holds the model"
+    , test: pure $ all_success $ [ OneItem LearningData, WholeGroup Preferences, AllDomination ] <#> \selection ->
+        let plan = removalPlan context [ learning ] selection
+        in (map _.locator plan.items == [ LearningData ] && plan.reloadsThisPage && plan.advancesGeneration && not plan.touchesRoomSync)
+          <?> show selection
+    }
+  ]
+  where
+    context = { room: GlobalRoom, version: "v0.51.0", scope: "https://example.test/" }
+    learning = item context { locator: LearningData, size: Just 6012 }
