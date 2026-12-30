@@ -1,5 +1,5 @@
--- | Where a page keeps what the Learning Bot learned: its model, the
--- | Learning tab's settings and the lesson history, in the game database's
+-- | Where a page keeps what the Learning Bot learned: its model and tuning,
+-- | the Learning tab's settings and the lesson history, in the game database's
 -- | `learning` store (Domination.Data.AI.Learning.Archive lays it out).
 -- |
 -- | A model that an older version left in localStorage is moved into the

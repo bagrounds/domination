@@ -1,4 +1,9 @@
-module Test.LearningTab (learning_tab_tests) where
+module Test.LearningTab
+  ( learning_tab_tests
+  , lessonGen
+  , modelGen
+  , vectorGen
+  ) where
 
 import Prelude
 
@@ -16,16 +21,19 @@ import Data.Newtype (unwrap)
 import Data.Number (abs)
 import Data.String as String
 import Data.Tuple (Tuple(..))
-import Domination.Data.AI.Learning (Lesson, Model, Outcome(..), blankModel, constants, decideWith, gamesLearned, initialModel, learn, startingFrom, study, weightLimit, weights)
+import Domination.Data.AI.Learning (Decision, Lesson, Model, Option, Outcome(..), Study, blankModel, gamesLearned, initialModel, startingFrom, weights)
+import Domination.Data.AI.Learning as Learning
 import Domination.Data.AI.Learning.Archive (lessonKey, lessonRecord, modelRecord, restore, settingsRecord, usableModel)
 import Domination.Data.AI.Learning.Glossary (label, labelled)
 import Domination.Data.AI.Learning.Journal (Entry, Journal, changeSize, entries, entry, latest, nextSerial, noLessons, record, rewards, serialOf, shorten, split, winBlocks)
 import Domination.Data.AI.Learning.Preferences (Preferences, blockSize, defaults, gamesPerPoint, lessonCount, lessonsKept, reaches, restored, settings, smallestListed, smallestStored)
 import Domination.Data.AI.Learning.Pretrained as Pretrained
+import Domination.Data.AI.Learning.Tuning (defaultTuning)
 import Domination.Data.Room (Room(..))
 import Domination.Data.StorageInventory (Group(..), Locator(..), Owner(..), Selection(..), classify, describeItem, groupOf, inventory, isDeletable, item, removalPlan)
 import Domination.Data.AI.Learning.Vector (Vector, clampedTo, component, dimensions, fromEntries, largest, toEntries)
-import Domination.UI.Learning (weightRows)
+import Domination.UI.Learning (WeightRow)
+import Domination.UI.Learning as Tab
 import Effect (Effect)
 import Foreign.Object as Object
 import Test.QuickCheck (Result(..), assertEquals, (<?>))
@@ -37,6 +45,23 @@ type EffectTest = { name :: String, test :: Effect Result }
 
 learning_tab_tests :: Array EffectTest
 learning_tab_tests = study_tests <> journal_tests <> setting_tests <> glossary_tests <> archive_tests <> model_view_tests <> storage_panel_tests
+
+-- ── The bot under its default tuning ──
+
+decideWith :: forall a. Model -> NEA.NonEmptyArray (Option a) -> Number -> Decision a
+decideWith = Learning.decideWith defaultTuning
+
+study :: Lesson -> Model -> Study
+study = Learning.study defaultTuning
+
+learn :: Lesson -> Model -> Model
+learn = Learning.learn defaultTuning
+
+weightRows :: ModelSort -> String -> Model -> Array WeightRow
+weightRows = Tab.weightRows defaultTuning
+
+weightLimit :: Number
+weightLimit = 8.0
 
 -- ── Generators ──
 
@@ -139,13 +164,6 @@ study_tests =
           , (studied.reward >= -1.0 && studied.reward <= 1.0) <?> "the reward is " <> show studied.reward
           , (studied.typicalSurprise >= 0.0) <?> "games vary by " <> show studied.typicalSurprise
           ]
-    }
-  , { name: "Study: the eight learning constants are shown, each with a sentence"
-    , test: pure $ all_success
-        [ assertEquals (Array.length constants) 8
-        , assertEquals (Array.length $ Array.nub $ _.name <$> constants) 8
-        , all (not <<< String.null <<< _.explanation) constants <?> "a constant has no explanation"
-        ]
     }
   ]
 
@@ -390,7 +408,7 @@ archive_tests =
           ]
     }
   , { name: "Archive: an empty store gives no model, the default settings and no lessons"
-    , test: pure $ assertEquals (restore []) { model: Nothing, preferences: defaults, journal: noLessons, outdated: [] }
+    , test: pure $ assertEquals (restore []) { model: Nothing, tuning: defaultTuning, preferences: defaults, journal: noLessons, outdated: [] }
     }
   , { name: "Archive: lessons the settings no longer keep, and lessons that can't be read, are named for deletion"
     , test: quick_check 50 do

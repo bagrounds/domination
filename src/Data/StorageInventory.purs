@@ -70,8 +70,8 @@ data WebStorage = Local | Session
 
 -- | Exactly what an area needs to find an entry again and delete it.
 -- | `DatabaseRecord` is one record of the game database, by its key.
--- | `LearningData` is everything the Learning Bot keeps there: its model,
--- | its lesson history and the Learning tab's settings.
+-- | `LearningData` is everything the Learning Bot keeps there: its model
+-- | and tuning, its lesson history and the Learning tab's settings.
 data Locator
   = WebStorageKey WebStorage String
   | DatabaseRecord String
@@ -442,8 +442,8 @@ describeItem { locator, owner } = case owner of
     , consequence: "Every room saved in this browser is gone: its game, undo history and chat. The Learning Bot forgets what it learned."
     }
   LearningBot ->
-    { label: "Learning Bot: model, lesson history and Learning tab settings"
-    , consequence: "The Learning Bot forgets what it learned and starts over; its lesson history is gone and the Learning tab's settings return to their defaults."
+    { label: "Learning Bot: model, tuning, lesson history and Learning tab settings"
+    , consequence: "The Learning Bot forgets what it learned and starts over; its lesson history is gone, and its tuning and the Learning tab's settings return to their defaults."
     }
   RoomData _ name ->
     { label: name

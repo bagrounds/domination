@@ -23,7 +23,7 @@ import Data.Maybe (Maybe(..), maybe)
 import Domination.Capability.Dom (class Dom)
 import Domination.Capability.Log (class Log)
 import Data.Foldable (foldMap)
-import Domination.Data.AI.Learning (gamesLearned)
+import Domination.Data.AI.Learning (gamesLearned, initialModel)
 import Domination.Data.AI.Learning.Episode (describe)
 import Domination.Data.AI.Strategy (Strategy(..), allStrategies, botName)
 import Domination.Data.Card (Card, CardSpec, _card, _requirements)
@@ -321,21 +321,22 @@ renderLearning { model, confirmingReset, lastGame } = HH.div
     reset =
       if confirmingReset
       then
-        [ HH.p_ [ HH.text $ "Forget everything it learned on this device from " <> gamesPlayed <> "? Its lesson history goes too." ]
+        [ HH.p_ [ HH.text $ question <> " Its lesson history goes too; its tuning stays." ]
         , HH.button [ HE.onClick \_ -> ResetLearning ] [ HH.text "Forget it" ]
         , HH.button [ HE.onClick \_ -> CancelLearningReset ] [ HH.text "Cancel" ]
         ]
       else
         [ HH.button
           [ HE.onClick \_ -> AskToResetLearning
-          , HP.disabled $ gamesLearned model == zero
+          , HP.disabled $ model == initialModel
           ]
           [ HH.text "Reset learning" ]
         , HH.button [ HE.onClick \_ -> ShowLearning ] [ HH.text "See what it learned" ]
         ]
-    gamesPlayed = case gamesLearned model of
-      1 -> "1 game"
-      n -> show n <> " games"
+    question = case gamesLearned model of
+      0 -> "Go back to the model it started out with?"
+      1 -> "Forget everything it learned from 1 game?"
+      games -> "Forget everything it learned from " <> show games <> " games?"
 
 seatingSummary :: Int -> Int -> String
 seatingSummary playerCount botCount =

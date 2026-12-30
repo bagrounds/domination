@@ -60,6 +60,11 @@ data AppAction
   | SortModel ModelSort
   | FilterModel String
   | TypeLearningSetting String String
+  | TypeTuning String String
+  | RestoreDefaultTuning
+  | CopyLearning
+  | WritePastedLearning String
+  | ImportLearning
   | SwitchSettingsTab SettingsTab
   | CopyBugReport
   | ClearDebugLog

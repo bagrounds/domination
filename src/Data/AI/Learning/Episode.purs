@@ -224,6 +224,6 @@ describe = case _ of
       <> " The page was opened, or the bot was seated, after the game began, or a reload lost track of it."
     SkippedPlays -> "this page missed some of its plays."
     ChangedSeats -> "the bot changed seats during it."
-    ForgotMidGame -> "its learning was reset during it."
+    ForgotMidGame -> "its model was reset or replaced during it."
     NothingDecided -> "it never had a choice to make."
     RewoundPastUndo -> "it went back further than Undo reaches."

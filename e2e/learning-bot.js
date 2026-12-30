@@ -4,7 +4,8 @@
 // again after a reload, and forgets what it learned when asked. The Learning
 // tab shows what each game changed and keeps as many lessons as it is told
 // to, and a model an older version left in localStorage moves into the game
-// database.
+// database. The numbers that govern the bot can be typed there, restored,
+// copied and imported.
 //
 // One device plays against one Learning Bot. The game ends with the last
 // Estate: the device buys one every few turns, and on every turn of a game
@@ -105,6 +106,38 @@ const typeSetting = async (page, name, text) => {
   const field = page.locator(`[data-setting="${name}"]`)
   await field.fill(text)
   await field.blur()
+  await page.waitForTimeout(200)
+}
+
+const typedValue = async (page, name) => {
+  await openSettings(page, 'Learning')
+  const value = await page.inputValue(`[data-setting="${name}"]`)
+  await closeSettings(page)
+  return value
+}
+
+const latestLesson = async page =>
+  Object.entries(await learningRecords(page))
+    .filter(([key]) => key.startsWith('lesson/'))
+    .map(([, lesson]) => lesson)
+    .reduce((latest, lesson) => lesson.serial > latest.serial ? lesson : latest)
+
+const defaultTuning =
+  { temperature: 1, learningRate: 6, averagingRate: 0.1, advantageLimit: 1.5, stepLimit: 1, weightLimit: 8, scoreScale: 30, outcomeShare: 0.5 }
+
+// Equal whatever order their fields were written in.
+const same = (a, b) => {
+  const sorted = value => JSON.stringify(value, (_, held) =>
+    held !== null && typeof held === 'object' && !Array.isArray(held)
+      ? Object.fromEntries(Object.entries(held).sort(([x], [y]) => x < y ? -1 : 1))
+      : held)
+  return sorted(a) === sorted(b)
+}
+
+const importText = async (page, text) => {
+  await openSettings(page, 'Learning')
+  await page.fill('.learning-pasted', text)
+  await page.click('.learning-transfer button:text-is("Import")')
   await page.waitForTimeout(200)
 }
 
@@ -226,6 +259,7 @@ const main = async () => {
   }
   try {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
     await context.addInitScript(seedStorage, {
       'server-url': JSON.stringify(servers.relay.url('learning')),
       'mailbox-url': JSON.stringify(servers.mailbox.url),
@@ -419,6 +453,79 @@ const main = async () => {
       await closeSettings(page)
     }
     await page.setViewportSize({ width: 1280, height: 800 })
+
+    check('a tuning nobody changed is not stored, and lessons record the defaults',
+      (await learningRecords(page)).tuning === undefined && same((await latestLesson(page)).tuning, defaultTuning))
+    await typeSetting(page, 'temperature', '0.05')
+    await closeSettings(page)
+    await playGame(page)
+    await page.reload()
+    await page.waitForSelector('.settings-button')
+    check('a temperature typed is in its field after a game and a reload', await typedValue(page, 'temperature') === '0.05')
+    const cooler = { ...defaultTuning, temperature: 0.05 }
+    const coolLesson = await lessonText(page)
+    check('the lesson records the tuning it was learned under, and shows it',
+      same((await latestLesson(page)).tuning, cooler) && /Learned under temperature 0\.05/.test(coolLesson),
+      JSON.stringify((await latestLesson(page)).tuning))
+
+    await typeSetting(page, 'temperature', '0')
+    const refusal = await page.textContent('.learning-tuning .learning-refusal')
+    check('a temperature of 0 is refused with the reason, and the stored tuning stays as it was',
+      /Not changed\. It must be above 0\./.test(refusal) && same((await learningRecords(page)).tuning, cooler), refusal)
+    for (const [name, width] of [['wide', 1280], ['phone', 390]]) {
+      await page.setViewportSize({ width, height: 2400 })
+      await page.locator('.learning-tuning').screenshot({ path: `runs/learning-tuning-refused-${name}.png` })
+      await page.locator('.learning-transfer').screenshot({ path: `runs/learning-transfer-${name}.png` })
+    }
+    await page.setViewportSize({ width: 1280, height: 800 })
+
+    await typeSetting(page, 'learningRate', '1000')
+    check('a learning rate of 1000 is accepted', (await learningRecords(page)).tuning?.learningRate === 1000)
+    await closeSettings(page)
+    await playGame(page)
+    const fast = await savedModel(page)
+    check('a game is learned at a learning rate of 1000, and every weight stays within the limit',
+      (await latestLesson(page)).tuning.learningRate === 1000
+        && Object.values(fast.weights).every(weight => typeof weight === 'number' && Math.abs(weight) <= 8),
+      `largest weight ${Math.max(...Object.values(fast.weights).map(Math.abs))}`)
+
+    const learnedBefore = await gamesLearned(page)
+    await openSettings(page, 'Learning')
+    await page.click('button:text-is("Restore default tuning")')
+    await page.waitForTimeout(200)
+    const restored = await page.$$eval('.learning-tuning [data-setting]', fields =>
+      Object.fromEntries(fields.map(field => [field.dataset.setting, Number(field.value)])))
+    check('restoring the default tuning brings back every default and keeps what was learned',
+      same(restored, defaultTuning) && (await learningRecords(page)).tuning === undefined
+        && await gamesLearned(page) === learnedBefore && same(await savedModel(page), fast),
+      JSON.stringify(restored))
+
+    await typeSetting(page, 'temperature', '0.05')
+    await page.click('.learning-transfer button:text-is("Copy")')
+    await page.waitForTimeout(200)
+    const copied = await page.evaluate(() => navigator.clipboard.readText())
+    await openSettings(page, 'Bots')
+    await page.click('button:text-is("Reset learning")')
+    await page.click('button:text-is("Forget it")')
+    check('a reset keeps the tuning',
+      (await savedModel(page)).gamesLearned === 0 && same((await learningRecords(page)).tuning, cooler))
+    await openSettings(page, 'Learning')
+    await page.click('button:text-is("Restore default tuning")')
+    await importText(page, copied.replace('"temperature":0.05', '"temperature":0'))
+    const refusedImport = await page.textContent('.learning-transfer .learning-refusal')
+    check('an import with a number that can\'t be used is refused with the reason, and changes nothing',
+      /temperature: It must be above 0\./.test(refusedImport) && (await savedModel(page)).gamesLearned === 0
+        && (await learningRecords(page)).tuning === undefined, refusedImport)
+    await importText(page, copied)
+    check('importing what was copied brings back its weights and its tuning',
+      same(await savedModel(page), fast) && same((await learningRecords(page)).tuning, cooler),
+      await page.textContent('.learning-transferred'))
+    await closeSettings(page)
+    await page.reload()
+    await page.waitForSelector('.settings-button')
+    check('what was imported survives a reload',
+      await gamesLearned(page) === fast.gamesLearned && await typedValue(page, 'temperature') === '0.05')
+
     await openSettings(page, 'Storage')
     await page.waitForSelector('.storage-group')
     const preferences = page.locator('.storage-group', { has: page.locator('summary:has-text("Preferences")') })

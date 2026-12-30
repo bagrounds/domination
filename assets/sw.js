@@ -1,6 +1,6 @@
 'use strict'
 
-const CACHE_NAME = 'v0.51.0'
+const CACHE_NAME = 'v0.52.0'
 const cacheAllowlist = [ CACHE_NAME ]
 const urlsToCache = [
   '/',

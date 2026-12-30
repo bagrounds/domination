@@ -78,6 +78,7 @@ import Test.Home (home_tests)
 import Test.LearningBot (learning_bot_tests)
 import Test.LearningStore (learning_store_tests)
 import Test.LearningTab (learning_tab_tests)
+import Test.LearningTuning (learning_tuning_tests)
 import Test.LogicalClock (logical_clock_tests)
 import Test.Resync (resync_tests)
 import Test.Mailbox (mailbox_tests)
@@ -127,6 +128,7 @@ sections =
       , { name: "AI Bot Tests", tests: ai_tests }
       , { name: "Learning Bot", tests: learning_bot_tests }
       , { name: "Learning Tab", tests: learning_tab_tests }
+      , { name: "Learning Tuning", tests: learning_tuning_tests }
       , { name: "Rooms", tests: room_tests }
       , { name: "Routes", tests: route_tests }
       , { name: "Home", tests: home_tests }

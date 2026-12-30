@@ -38,6 +38,7 @@ import Domination.Capability.Log (class Log, log)
 import Domination.Capability.Random (class Random, randomBoolean, randomElement, randomIntBetween, shuffle)
 import Domination.Data.AI.Learning (Decision, Model, decide, initialModel)
 import Domination.Data.AI.Learning.Features (features)
+import Domination.Data.AI.Learning.Tuning (Tuning, defaultTuning)
 import Domination.Data.AI.Strategy (Strategy(..), botName)
 import Domination.Data.Card (Card)
 import Domination.Data.Card as Card
@@ -109,7 +110,7 @@ generatePlay
   => Bot
   -> Game
   -> m Play
-generatePlay bot game = _.chosen <$> generateDecision initialModel bot game
+generatePlay bot game = _.chosen <$> generateDecision defaultTuning initialModel bot game
 
 -- | The bot's next play, and what making it teaches a bot that learns. The
 -- | Learning Bot samples from the model's policy over every candidate the
@@ -119,15 +120,16 @@ generateDecision
   . MonadError String m
   => Random m
   => Log m
-  => Model
+  => Tuning
+  -> Model
   -> Bot
   -> Game
   -> m (Decision Play)
-generateDecision model bot game = do
+generateDecision tuning model bot game = do
   candidates <- candidatePlays bot game
   decision <- case bot.strategy of
     Learning -> Array.filterA (isProgressingPlay game) (Array.nubEq candidates)
-      >>= NEA.fromArray >>> traverse (decide model <<< map withFeatures)
+      >>= NEA.fromArray >>> traverse (decide tuning model <<< map withFeatures)
     _ -> map scripted <$> findM (isProgressingPlay game) candidates
   maybe (noLegalPlay bot game candidates >>= throwError) (logChoice bot) decision
   where
@@ -161,11 +163,12 @@ generateBotDecision
   :: forall m
   . Random m
   => Log m
-  => Model
+  => Tuning
+  -> Model
   -> Bot
   -> Game
   -> m (Either String (Decision Play))
-generateBotDecision model bot game = runExceptT $ generateDecision model bot game
+generateBotDecision tuning model bot game = runExceptT $ generateDecision tuning model bot game
 
 -- | A Learning Bot asked without its model plays as if untrained.
 generateBotPlay

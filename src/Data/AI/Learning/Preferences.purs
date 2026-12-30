@@ -9,6 +9,7 @@ module Domination.Data.AI.Learning.Preferences
   , Preferences
   , Setting
   , Threshold
+  , amount
   , blockSize
   , decimalPlaces
   , defaults
@@ -176,6 +177,7 @@ whole text
   | test wholePattern (trim text) = note "That whole number is too large." $ Int.fromString $ trim text
   | otherwise = Left "Type a whole number."
 
+-- | The number a text spells out, or why it isn't one.
 amount :: String -> Either String Number
 amount text
   | test amountPattern (trim text) = note "That number is too large." $ Number.fromString $ trim text

@@ -1,8 +1,9 @@
 -- | Settings → Learning: what the Learning Bot's last game changed, the
--- | lessons it has kept, every weight of its model, the constants that
--- | govern it, and the tab's own settings.
+-- | lessons it has kept, every weight of its model, the numbers that
+-- | govern it, copying and importing, and the tab's own settings.
 module Domination.UI.Learning
   ( WeightRow
+  , moral
   , render
   , weightRows
   ) where
@@ -10,20 +11,24 @@ module Domination.UI.Learning
 import Prelude
 
 import AppAction (AppAction(..))
-import AppState (Learning, ModelSort(..))
+import AppState (Learning, ModelSort(..), Refusal, TransferOutcome(..))
 import Control.Alt ((<|>))
 import Data.Array (filter, length, null, nub, sortWith)
 import Data.Foldable (foldMap, maximum)
 import Data.Int (toNumber)
 import Data.Map as Map
-import Data.Maybe (Maybe(..), fromMaybe, maybe)
+import Data.Maybe (Maybe(..), fromMaybe, isNothing, maybe)
 import Data.Number (abs)
-import Data.String (Pattern(..), contains, joinWith, toLower)
-import Domination.Data.AI.Learning (Model, Outcome(..), averageReward, constants, gamesLearned, initialModel, rewardDeviation, weightLimit, weights)
+import Data.Number.Format (toString)
+import Data.String (Pattern(..), contains, joinWith, toLower, trim)
+import Data.String (null) as String
+import Domination.Data.AI.Learning (Model, Outcome(..), averageReward, gamesLearned, initialModel, rewardDeviation, smallestDeviation, weights)
 import Domination.Data.AI.Learning.Episode (Report(..), describe)
 import Domination.Data.AI.Learning.Glossary (label)
 import Domination.Data.AI.Learning.Journal (Change, Entry(..), Journal, changeSize, entries, latest, lessonNumbered, rewards, serialOf, split, winBlocks)
-import Domination.Data.AI.Learning.Preferences (DecimalPlaces, Preferences, Setting, decimalPlaces, defaults, fixed, gamesPerPoint, settings, smallestListed)
+import Domination.Data.AI.Learning.Preferences (DecimalPlaces, Preferences, decimalPlaces, defaults, fixed, gamesPerPoint, settings, smallestListed)
+import Domination.Data.AI.Learning.Tuning (Tuning, defaultTuning, learningRate, parameters, weightLimit)
+import Domination.Data.AI.Learning.Tuning (shown) as Tuning
 import Domination.Data.AI.Learning.Vector (component, dimensions)
 import Halogen.HTML (HTML)
 import Halogen.HTML as HH
@@ -44,7 +49,8 @@ render learning = HH.div
   <> maybe [ renderNoLesson ] (pure <<< renderLesson learning) shown
   <> [ renderJournal learning (serialOf <$> shown)
      , renderModel learning
-     , renderConstants
+     , renderTuning learning
+     , renderTransfer learning
      , renderSettings learning
      ]
   where
@@ -53,7 +59,7 @@ render learning = HH.div
 renderNotKept :: forall w i. String -> HTML w i
 renderNotKept reason = HH.p
   [ classed "learning-note", attribute "role" "status" ]
-  [ HH.text $ "Lesson history isn't being kept: this browser's game database can't be used (" <> reason <> ")." ]
+  [ HH.text $ "Lesson history, tuning and this tab's settings last only until this page closes: this browser's game database can't be used (" <> reason <> ")." ]
 
 renderUncounted :: forall w i. Report -> Array (HTML w i)
 renderUncounted = case _ of
@@ -93,7 +99,7 @@ renderLesson learning lesson@(Entry kept) = HH.section
     , HH.p_ [ HH.text $ outcomeText kept.outcome <> " with " <> pointsText kept.score <> "." ]
     , HH.table [ classed "learning-working" ] [ HH.tbody_ $ working <#> \{ what, value } ->
         HH.tr_ [ HH.th_ [ HH.text what ], HH.td_ [ HH.text value ] ] ]
-    , HH.p [ classed "learning-moral" ] [ HH.text moral ]
+    , HH.p [ classed "learning-moral" ] [ HH.text $ moral lesson ]
     ]
   <> (if null listed then [] else [ renderChanges places largest listed ])
   <> ( if null smaller then [] else
@@ -108,6 +114,7 @@ renderLesson learning lesson@(Entry kept) = HH.section
   <> ( if null kept.pinned then [] else
         [ HH.p [ classed "learning-note" ] [ HH.text $ "At the weight limit afterwards: " <> joinWith ", " kept.pinned <> "." ] ]
      )
+  <> [ renderLessonTuning kept.tuning ]
   <> ( if isLatest then [] else
         [ HH.button [ HE.onClick \_ -> OpenLesson Nothing ] [ HH.text "Back to the last lesson" ] ]
      )
@@ -138,11 +145,45 @@ renderLesson learning lesson@(Entry kept) = HH.section
          )
       <> [ { what: "Decisions in the game", value: show kept.decisions } ]
       <> (if kept.stepShortened then [ { what: "Size of the step", value: "shortened to the step limit" } ] else [])
-    moral
-      | isFirst = "This was its first game on this device. It now knows what to expect, and no weight moved."
-      | kept.moved == zero = "No weight moved: the game went as it expected."
-      | kept.advantage.used > zero = "It moved toward the plays it made: " <> countOf "weight" kept.moved <> " moved."
-      | otherwise = "It moved away from the plays it made: " <> countOf "weight" kept.moved <> " moved."
+
+-- | What moved the weights, in a sentence or two. Weights already past the
+-- | weight limit the lesson was learned under are brought back to it whether
+-- | or not the game teaches anything.
+moral :: Entry -> String
+moral (Entry kept) = whatItTaught <> whatTheLimitDid
+  where
+    isFirst = kept.game == one
+    taughtNothing = isFirst || learningRate kept.tuning == zero || kept.advantage.used == zero
+    pastLimit = length $ filter (\{ before } -> abs before > weightLimit kept.tuning) kept.changes
+    broughtBack = if taughtNothing then kept.moved else pastLimit
+    movedByGame = kept.moved - broughtBack
+    whatItTaught
+      | isFirst = "This was its first game on this device. It now knows what to expect"
+          <> (if broughtBack == zero then ", and no weight moved." else ".")
+      | learningRate kept.tuning == zero = "It learned nothing from how the game went: the learning rate is 0."
+      | kept.moved == zero && taughtNothing = "No weight moved: the game went as it expected."
+      | taughtNothing = "The game went as it expected."
+      | movedByGame == zero = "How the game went moved no weight."
+      | kept.advantage.used > zero = "It moved toward the plays it made: " <> countOf "weight" movedByGame <> " moved."
+      | otherwise = "It moved away from the plays it made: " <> countOf "weight" movedByGame <> " moved."
+    whatTheLimitDid = case broughtBack of
+      0 -> ""
+      1 -> " 1 weight was brought back to the weight limit."
+      count -> " " <> show count <> " weights were brought back to the weight limit."
+
+-- | The tuning a lesson was learned under, naming what wasn't the default.
+renderLessonTuning :: forall w i. Tuning -> HTML w i
+renderLessonTuning tuning = HH.details
+  [ classed "learning-lesson-tuning" ]
+  [ HH.summary_ [ HH.text $ "Learned under " <> if null changed then "the default tuning" else joinWith ", " (described <$> changed) ]
+  , HH.table [ classed "learning-working" ] [ HH.tbody_ $ parameters <#> \parameter ->
+      HH.tr
+        [ attribute "data-parameter" parameter.name ]
+        [ HH.th_ [ HH.text parameter.label ], HH.td_ [ HH.text $ Tuning.shown parameter tuning ] ] ]
+  ]
+  where
+    changed = filter (\{ get } -> get tuning /= get defaultTuning) parameters
+    described parameter = toLower parameter.label <> " " <> Tuning.shown parameter tuning
 
 renderChanges :: forall w i. DecimalPlaces -> Number -> Array Change -> HTML w i
 renderChanges places largest changes = HH.table
@@ -246,8 +287,8 @@ type WeightRow = { name :: String, start :: Number, now :: Number, drift :: Numb
 
 -- | Every weight the model or its starting point names, filtered by text
 -- | found in its name or label, in the order asked for.
-weightRows :: ModelSort -> String -> Model -> Array WeightRow
-weightRows sort text model = ordered $ filter matches $ row <$> names
+weightRows :: Tuning -> ModelSort -> String -> Model -> Array WeightRow
+weightRows tuning sort text model = ordered $ filter matches $ row <$> names
   where
     started = weights initialModel
     current = weights model
@@ -257,7 +298,7 @@ weightRows sort text model = ordered $ filter matches $ row <$> names
       , start: component name started
       , now: component name current
       , drift: component name current - component name started
-      , atLimit: abs (component name current) >= weightLimit
+      , atLimit: abs (component name current) >= weightLimit tuning
       }
     wanted = toLower text
     matches { name } = contains (Pattern wanted) (toLower name) || contains (Pattern wanted) (toLower $ label name)
@@ -267,7 +308,7 @@ weightRows sort text model = ordered $ filter matches $ row <$> names
       ByName -> sortWith _.name
 
 renderModel :: forall w. Learning -> HTML w AppAction
-renderModel { model, preferences, sort, filter: text } = HH.section
+renderModel { model, tuning, preferences, sort, filter: text } = HH.section
   [ classed "learning-model" ]
   [ HH.h3_ [ HH.text "Model" ]
   , HH.p
@@ -306,7 +347,7 @@ renderModel { model, preferences, sort, filter: text } = HH.section
   ]
   where
     places = decimalPlaces preferences
-    rows = weightRows sort text model
+    rows = weightRows tuning sort text model
     sortButton { by, name } = HH.button
       [ classed $ if by == sort then "learning-sort learning-sort-active" else "learning-sort"
       , attribute "aria-pressed" $ show $ by == sort
@@ -314,41 +355,121 @@ renderModel { model, preferences, sort, filter: text } = HH.section
       ]
       [ HH.text name ]
 
-renderConstants :: forall w i. HTML w i
-renderConstants = HH.section
-  [ classed "learning-constants" ]
-  [ HH.h3_ [ HH.text "How it plays and learns" ]
-  , HH.dl_ $ constants >>= \constant ->
-      [ HH.dt_ [ HH.code_ [ HH.text constant.name ], HH.text $ " " <> show constant.value ]
-      , HH.dd_ [ HH.text constant.explanation ]
+-- | A number the player can type: where it stands, what it stands at unless
+-- | changed, and what was last typed if that was refused.
+type Field =
+  { name :: String
+  , label :: String
+  , explanation :: Array String
+  , accepted :: String
+  , current :: String
+  , standard :: String
+  , refusal :: Maybe Refusal
+  , typed :: String -> AppAction
+  }
+
+renderField :: forall w. Field -> HTML w AppAction
+renderField field = HH.div
+  [ classed "learning-setting" ]
+  $ [ HH.label_
+      [ HH.text $ field.label <> ": "
+      , HH.input
+        [ HP.type_ HP.InputText
+        , attribute "inputmode" "decimal"
+        , attribute "data-setting" field.name
+        , HP.value $ maybe field.current _.text field.refusal
+        , HE.onValueChange field.typed
+        ]
       ]
-  ]
+    , HH.button
+      [ HP.disabled $ field.current == field.standard && isNothing field.refusal
+      , HE.onClick \_ -> field.typed field.standard
+      ]
+      [ HH.text "Restore default" ]
+    ]
+  <> foldMap (\{ reason } -> [ renderRefusal reason ]) field.refusal
+  <> (HH.p_ <<< pure <<< HH.text <$> field.explanation)
+  <> [ HH.span [ classed "learning-accepted" ] [ HH.text $ "Accepts " <> field.accepted <> "." ] ]
+
+renderRefusal :: forall w i. String -> HTML w i
+renderRefusal reason = HH.p
+  [ classed "learning-refusal", attribute "role" "alert" ]
+  [ HH.text $ "Not changed. " <> reason ]
+
+renderTuning :: forall w. Learning -> HTML w AppAction
+renderTuning { tuning, tuningRefused } = HH.section
+  [ classed "learning-tuning" ]
+  $ [ HH.h3_ [ HH.text "How it plays and learns" ]
+    , HH.p
+      [ classed "learning-note" ]
+      [ HH.text "A change applies from its next play, and to the next game that ends. What it has learned stays." ]
+    ]
+  <> (tuningField <$> parameters)
+  <> [ HH.p
+        [ classed "learning-note" ]
+        [ HH.text $ "One number is fixed, because it only guards a division: its games are taken to vary by at least "
+            <> toString smallestDeviation <> "."
+        ]
+     , HH.button
+        [ HP.disabled $ tuning == defaultTuning && Map.isEmpty tuningRefused
+        , HE.onClick \_ -> RestoreDefaultTuning
+        ]
+        [ HH.text "Restore default tuning" ]
+     ]
+  where
+    tuningField parameter = renderField
+      { name: parameter.name
+      , label: parameter.label
+      , explanation: [ parameter.explanation ]
+      , accepted: "any number " <> parameter.accepted
+      , current: Tuning.shown parameter tuning
+      , standard: Tuning.shown parameter defaultTuning
+      , refusal: Map.lookup parameter.name tuningRefused
+      , typed: TypeTuning parameter.name
+      }
+
+renderTransfer :: forall w. Learning -> HTML w AppAction
+renderTransfer { transfer: { pasted, told } } = HH.section
+  [ classed "learning-transfer" ]
+  $ [ HH.h3_ [ HH.text "Copy and import" ]
+    , HH.p_ [ HH.text "Copy puts its model and tuning on the clipboard as text, to keep or to import on another device." ]
+    , HH.button [ HE.onClick \_ -> CopyLearning ] [ HH.text "Copy" ]
+    , HH.label_
+      [ HH.text "Text to import: "
+      , HH.textarea
+        [ classed "learning-pasted"
+        , HP.rows 3
+        , HP.value pasted
+        , HE.onValueInput WritePastedLearning
+        ]
+      ]
+    , HH.p
+      [ classed "learning-note" ]
+      [ HH.text "Importing replaces the model and tuning on this device. The lesson history stays." ]
+    , HH.button
+      [ HP.disabled $ String.null $ trim pasted, HE.onClick \_ -> ImportLearning ]
+      [ HH.text "Import" ]
+    ]
+  <> case told of
+      NothingYet -> []
+      Copied -> [ renderDone "Copied." ]
+      Imported -> [ renderDone "Imported. It plays with that model and tuning from its next play." ]
+      ImportRefused reason -> [ renderRefusal reason ]
+  where
+    renderDone text = HH.p [ classed "learning-transferred", attribute "role" "status" ] [ HH.text text ]
 
 renderSettings :: forall w. Learning -> HTML w AppAction
 renderSettings { preferences, refused } = HH.section
   [ classed "learning-settings" ]
-  $ [ HH.h3_ [ HH.text "Settings for this tab" ] ] <> (renderSetting <$> settings)
+  $ [ HH.h3_ [ HH.text "Settings for this tab" ] ] <> (settingField <$> settings)
   where
-    renderSetting :: Setting -> HTML w AppAction
-    renderSetting setting = HH.div
-      [ classed "learning-setting" ]
-      $ [ HH.label_
-          [ HH.text $ setting.label <> ": "
-          , HH.input
-            [ HP.type_ HP.InputText
-            , attribute "inputmode" "decimal"
-            , attribute "data-setting" setting.name
-            , HP.value $ maybe (setting.shown preferences) _.text $ Map.lookup setting.name refused
-            , HE.onValueChange $ TypeLearningSetting setting.name
-            ]
-          ]
-        , HH.button
-          [ HP.disabled $ setting.shown preferences == setting.shown defaults && not (Map.member setting.name refused)
-          , HE.onClick \_ -> TypeLearningSetting setting.name $ setting.shown defaults
-          ]
-          [ HH.text "Restore default" ]
-        , HH.span [ classed "learning-accepted" ] [ HH.text $ "Accepts " <> setting.accepted <> "." ]
-        ]
-      <> foldMap
-          (\{ reason } -> [ HH.p [ classed "learning-refusal", attribute "role" "alert" ] [ HH.text $ "Not changed. " <> reason ] ])
-          (Map.lookup setting.name refused)
+    settingField setting = renderField
+      { name: setting.name
+      , label: setting.label
+      , explanation: []
+      , accepted: setting.accepted
+      , current: setting.shown preferences
+      , standard: setting.shown defaults
+      , refusal: Map.lookup setting.name refused
+      , typed: TypeLearningSetting setting.name
+      }

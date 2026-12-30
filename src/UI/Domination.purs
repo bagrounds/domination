@@ -62,6 +62,7 @@ import Domination.Data.AI as AI
 import Domination.Data.AI.Learning (Model, gamesLearned, verdictFor)
 import Domination.Data.AI.Learning.Checkpoint (Checkpoint, Shown, checkpoint, resume)
 import Domination.Data.AI.Learning.Episode (Conclusion(..), Episode(..), Gap(..), Report, describe, forget, observe, record, report)
+import Domination.Data.AI.Learning.Tuning (Tuning)
 import Domination.Data.AI.Strategy (Strategy(..))
 import Domination.Data.Problem (Problem(..))
 import Domination.UI.Domination.ActiveState (ActiveState, BotConfig, ComponentState, PendingBotPlay, isPendingFor, mkComponentState, _active, _i, _playerIndex, _showSupply, _state)
@@ -92,7 +93,8 @@ data GameQuery a
   | StartNewGameRequest AppState.Config a
   | ConfigureBots BotConfig a
   | UseLearningModel Model a
-  | ForgetLearning Model a
+  | UseLearningTuning Tuning a
+  | ForgetLearning { model :: Model, tuning :: Tuning } a
   | ResumeLearning Checkpoint a
 
 derive instance genericGameQuery :: Generic (GameQuery a) _
@@ -236,9 +238,16 @@ handleQuery audioContext = case _ of
     H.modify_ _ { learner { model = model } }
     pure $ Just a
 
-  ForgetLearning model a -> do
+  -- A play already announced was chosen under the old tuning.
+  UseLearningTuning tuning a -> do
     cancelPendingBotPlay
-    H.modify_ \cs -> cs { learner { model = model, episode = forget cs.learner.episode } }
+    H.modify_ _ { learner { tuning = tuning } }
+    playBotTurns audioContext
+    pure $ Just a
+
+  ForgetLearning { model, tuning } a -> do
+    cancelPendingBotPlay
+    H.modify_ \cs -> cs { learner { model = model, tuning = tuning, episode = forget cs.learner.episode } }
     keepEpisode
     playBotTurns audioContext
     pure $ Just a
@@ -1055,7 +1064,7 @@ playBotTurns audioContext = do
   unless alreadyScheduled do
     cancelPendingBotPlay
     for_ botToAct \bot ->
-      AI.generateBotDecision cs.learner.model bot cs.active.state >>= case _ of
+      AI.generateBotDecision cs.learner.tuning cs.learner.model bot cs.active.state >>= case _ of
         Left e -> reportBotStuck bot e
         Right { chosen: play, experience } -> scheduleBotPlay audioContext
           { bot, play, i: cs.active.i, state: cs.active.state, experience }

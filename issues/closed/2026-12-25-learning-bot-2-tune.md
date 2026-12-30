@@ -2,7 +2,7 @@
 
 **Source:** [Seeing and tuning what the Learning Bot learns](../../ai-blog/2026-12-25-learning-bot-transparency-and-tuning.md) · [issue #85](https://github.com/bagrounds/domination/issues/85)
 
-**Status:** Open
+**Status:** Closed
 
 **Order:** 2 of 4. Needs 1 (the Learning tab, its store, and `study`).
 
