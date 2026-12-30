@@ -49,9 +49,9 @@ type PendingBotPlay =
   , experience :: Experience
   }
 
--- | The model and tuning the Learning Bot plays with, what this page has followed of
--- | its current game, what became of the game now over, when this page saw
--- | it end, and what the room keeps of the game followed.
+-- | The model and tuning the Learning Bot plays with, what this page has
+-- | followed of its current game, what became of the game now over, when this
+-- | page saw it end, and what the room keeps of the game followed.
 type Learner =
   { model :: Model
   , tuning :: Tuning

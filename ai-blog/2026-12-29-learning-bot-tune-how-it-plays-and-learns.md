@@ -66,6 +66,7 @@ At a phone's width:
 - ✅ **Unit suite:** 834 tests pass. The 29 in the new "Learning Tuning" section cover the properties the issue lists. One compares `study` under the default tuning with a frozen copy of the old arithmetic, over random lessons and models, and requires identical results.
 - 🔁 **The existing Learning Bot tests** keep their bodies and run under the default tuning. One is gone: it checked the read-only list of constants, which the parameter tests replace.
 - ✅ **In headless Chrome,** `npm run learning-bot`: 56 checks pass. A temperature of 0.05 survives a game and a reload, and the lesson records it. A 0 is refused and the stored tuning doesn't change. A game is learned at a learning rate of 1000. Restoring the defaults leaves the games-learned count and the model alone. Copy, reset and import bring back the same model and tuning.
+- ✅ **At three screen sizes,** `npm run settings-scroll`: 24 checks pass, so the last control of the longer Learning tab can still be reached and tapped.
 
 ## ❓ What Was Not Measured
 

@@ -281,8 +281,9 @@ tanh x = one - 2.0 / (exp (2.0 * x) + one)
 type Lesson = { verdict :: Verdict, experience :: Experience }
 
 -- | The working of one update. `wanted` and `used` differ where a limit
--- | held the lesson back. `tuning` is what it was learned under. `pinned` names the weights the lesson left at
--- | the weight limit. `model` is the model after the lesson.
+-- | held the lesson back. `tuning` is what it was learned under. `pinned`
+-- | names the weights the lesson left at the weight limit. `model` is the
+-- | model after the lesson.
 type Study =
   { tuning :: Tuning
   , verdict :: Verdict
